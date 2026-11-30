@@ -16,6 +16,8 @@ from changan_ugv.nodes.inventory import load_inventory, clients, root_of
 from changan_ugv.tasks.workflows import WORKFLOW_ROLES, MODE
 NODES = clients(load_inventory())
 OPERATIONS = ('ping', 'status', 'echo', 'parent')
+# Base64 image chunks are several KiB; everything else stays on the small frame bound.
+IMAGE_PAYLOAD_MAX = 16384
 class BrokerTLSContext(ssl.SSLContext):
     """Connect to loopback while verifying the fixed broker service identity."""
     def __new__(cls, protocol=ssl.PROTOCOL_TLS_CLIENT, *, server_name='ugv-broker.lab'):
@@ -200,16 +202,17 @@ class Controller:
     def on_message(self,client,userdata,message):
         self.refresh_inventory()
         try:
-            if len(message.payload)>2048:
+            parts=message.topic.split('/')
+            image_topic=(len(parts)==5 and parts[:3]==['mesh','v1','nodes']
+                         and parts[4]=='image')
+            if len(message.payload)>(IMAGE_PAYLOAD_MAX if image_topic else 2048):
                 return
             body=json.loads(message.payload.decode('utf-8'),object_pairs_hook=_unique_object,
                             parse_constant=lambda _: (_ for _ in ()).throw(ValueError('Non-finite JSON')))
             if not isinstance(body,dict):
                 return
-            parts=message.topic.split('/')
             image_sink=getattr(self,'image_sink',None)
-            if (image_sink is not None and len(parts)==5 and parts[:3]==['mesh','v1','nodes']
-                    and parts[4]=='image'):
+            if (image_sink is not None and image_topic):
                 image_sink.consume(parts[3],body,message.retain)
                 return
             changed=False

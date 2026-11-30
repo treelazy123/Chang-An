@@ -12,7 +12,8 @@ import unittest
 ROOT=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'tools'))
 from tunnel_protocol import (Frame, Decoder, RESET, READY, OPEN, OPEN_OK, DATA, ACK, CLOSE, PING,
-                             NETWORK, CHUNK, LEGACY_CHUNK, RESET_OFFER_1024, READY_DATA_1024)
+                             NETWORK, CHUNK, CHUNK_HS, LEGACY_CHUNK, RESET_OFFER_1024, RESET_OFFER_HS,
+                             READY_DATA_1024, READY_DATA_HS)
 from serial_tcp_bridge import Engine
 from provision_mqtt import provision
 from changan_ugv.nodes.controller import Registry
@@ -32,9 +33,9 @@ class Framing(unittest.TestCase):
             with self.assertRaises(ValueError): Decoder().feed(corrupt)
     def test_garbage_is_bounded_and_oversize_is_rejected(self):
         d=Decoder();d.feed(b'x'*100000);self.assertLess(len(d.buffer),4)
-        with self.assertRaises(ValueError): Frame(DATA,data=b'x'*(CHUNK+1)).encode()
+        with self.assertRaises(ValueError): Frame(DATA,data=b'x'*(CHUNK_HS+1)).encode()
         with self.assertRaises(ValueError): Frame(NETWORK,data=b'x'*(LEGACY_CHUNK+1)).encode()
-        malformed=bytearray(Frame(DATA,data=b'x').encode());malformed[16:18]=struct.pack('!H',CHUNK+1)
+        malformed=bytearray(Frame(DATA,data=b'x').encode());malformed[16:18]=struct.pack('!H',CHUNK_HS+1)
         with self.assertRaises(ValueError): Decoder().feed(malformed)
 
 class StreamLifecycle(unittest.TestCase):
@@ -105,6 +106,14 @@ class StreamLifecycle(unittest.TestCase):
         self.engine.receive(Frame(RESET,epoch=14))
         ready=Decoder().feed(self.output[-1])[0]
         self.assertEqual((READY,2,LEGACY_CHUNK),(ready.kind,ready.seq,self.engine.data_limit))
+    def test_high_speed_offer_selects_large_frames(self):
+        self.engine.on_parent_auth=lambda request: b''
+        self.engine.receive(Frame(RESET,epoch=21,seq=RESET_OFFER_1024|RESET_OFFER_HS))
+        ready=Decoder().feed(self.output[-1])[0]
+        self.assertEqual((READY,READY_DATA_HS|2,CHUNK_HS),(ready.kind,ready.seq,self.engine.data_limit))
+        self.engine.receive(Frame(RESET,epoch=22,seq=RESET_OFFER_HS))
+        ready=Decoder().feed(self.output[-1])[0]
+        self.assertEqual((READY,READY_DATA_HS|2,CHUNK_HS),(ready.kind,ready.seq,self.engine.data_limit))
     def test_socket_eof_waits_for_last_data_ack(self):
         server=self.connect();self.output.clear();server.sendall(b'last record');server.shutdown(socket.SHUT_WR)
         self.engine.tick();last=Decoder().feed(self.output[-1])[0]

@@ -10,8 +10,8 @@ from changan_ugv.paths import repository_root
 from changan_ugv.nodes.network import NetworkStatusFile, decode_network
 from dataclasses import dataclass
 from changan_ugv.protocol.tunnel import (Frame, Decoder, RESET, READY, OPEN, OPEN_OK, DATA, ACK,
-                             CLOSE, PING, PONG, NETWORK, PARENT_REQUEST, PARENT_GRANT, CHUNK, MAX_CHANNELS,
-                             LEGACY_CHUNK, RESET_OFFER_1024, READY_DATA_1024)
+                             CLOSE, PING, PONG, NETWORK, PARENT_REQUEST, PARENT_GRANT, CHUNK, CHUNK_HS, MAX_CHANNELS,
+                             LEGACY_CHUNK, RESET_OFFER_1024, RESET_OFFER_HS, READY_DATA_1024, READY_DATA_HS)
 LOG = logging.getLogger('serial_tcp_bridge')
 @dataclass
 class Channel:
@@ -55,12 +55,17 @@ class Engine:
             self.firmware_seen = True
             if f.epoch != self.epoch:
                 self.reset(f.epoch)
-                if f.seq == RESET_OFFER_1024:
+                offer = f.seq & (RESET_OFFER_1024 | RESET_OFFER_HS)
+                if offer & RESET_OFFER_HS:
+                    self.data_limit = CHUNK_HS
+                elif offer & RESET_OFFER_1024:
                     self.data_limit = CHUNK
-                LOG.info('USB epoch=%s', self.epoch)
+                LOG.info('USB epoch=%s data=%s', self.epoch, self.data_limit)
             self.last_seen = self.clock()
             features = 2 if self.on_parent_auth else 1
-            self.send(READY, seq=features | (READY_DATA_1024 if self.data_limit == CHUNK else 0))
+            data_bits = (READY_DATA_HS if self.data_limit == CHUNK_HS else
+                         READY_DATA_1024 if self.data_limit == CHUNK else 0)
+            self.send(READY, seq=features | data_bits)
             return
         if not self.epoch:
             # A bridge restart can meet a root still in its previous USB
@@ -211,7 +216,7 @@ def main():
                 decoder = Decoder()
                 try:
                     while True:
-                        data = link.read(2048)
+                        data = link.read(32768)
                         try:
                             for f in decoder.feed(data):
                                 engine.receive(f)
@@ -224,7 +229,7 @@ def main():
                             LOG.warning('No root MUX1 frame on %s; port is open but root application '
                                         'has not handshaken. Check RUN mode and UART0 startup log.',args.port)
                             wait_notice=time.monotonic()
-                        time.sleep(0.005)
+                        time.sleep(0.001)
                 finally:
                     engine.reset()
         except (OSError, serial.SerialException) as exc:

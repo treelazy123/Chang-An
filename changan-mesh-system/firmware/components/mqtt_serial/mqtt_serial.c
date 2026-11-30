@@ -8,6 +8,7 @@
 #if !CONFIG_APP_ROOT_GATEWAY
 #include <stdio.h>
 #include <string.h>
+#include <errno.h>
 #include <time.h>
 #include <sys/time.h>
 #include "freertos/FreeRTOS.h"
@@ -54,12 +55,19 @@ static int assembled;
 static bool receiving;
 typedef struct { char id[65];char request[APP_COMMAND_MAX+1];char reply[APP_JSON_MAX+1]; } cache_t;
 static cache_t cache[8];static unsigned cache_pos;
-static int publish(const char *suffix,const cJSON *body,int qos,bool retain) {
+/* Publish synchronously instead of enqueueing: enqueue does not wake the MQTT
+ * task, so a queued chunk waits up to one poll interval (1 s) before it reaches
+ * the transport. Publishing here writes immediately and blocks in the transport
+ * while the peer window is full, which is the backpressure we want. */
+static int publish_limited(const char *suffix,const cJSON *body,int qos,bool retain,size_t max) {
     char topic[128];snprintf(topic,sizeof(topic),"mesh/v1/nodes/%s/%s",node_role_id(),suffix);
     char *json=cJSON_PrintUnformatted(body);if(!json) { return -1; }
     size_t size=strlen(json);
-    int id=size<=APP_JSON_MAX?esp_mqtt_client_enqueue(client,topic,json,size,qos,retain,true):-1;
+    int id=size<=max?esp_mqtt_client_publish(client,topic,json,(int)size,qos,retain):-1;
     cJSON_free(json);return id;
+}
+static int publish(const char *suffix,const cJSON *body,int qos,bool retain) {
+    return publish_limited(suffix,body,qos,retain,APP_JSON_MAX);
 }
 
 /* ---------------- Image upload (leaf -> root -> host) ----------------
@@ -67,7 +75,55 @@ static int publish(const char *suffix,const cJSON *body,int qos,bool retain) {
  * are streamed up the existing node->broker MQTT/TLS session in base64 JSON
  * chunks; the tree routing is the mesh IP path, no relay code.
  */
-#define IMAGE_CHUNK 512
+/* Chunk size trades round trips for memory: the broker rejects packets above
+ * 16 KiB, so 11 KiB of payload (14.7 KiB once base64 encoded, plus the envelope
+ * and topic) is the ceiling. */
+#define IMAGE_CHUNK 11264
+/* Base64 of IMAGE_CHUNK plus the JSON envelope; larger than APP_JSON_MAX, which is
+ * sized for command traffic. */
+#define IMAGE_JSON_MAX 16384
+/* The encoded envelope plus the base64 body of one chunk. */
+static char image_json[IMAGE_JSON_MAX+1];
+static size_t base64_encode(const uint8_t *src,size_t slen,char *dst);
+/* Append s as a quoted JSON string. Escaping here keeps an image identifier with a
+ * quote or backslash valid without paying for a cJSON round trip on every chunk,
+ * which cost this single core several milliseconds of the publish cycle. */
+static bool json_put_string(char *buf,size_t cap,size_t *o,const char *s) {
+    size_t p=*o;
+    if(p+1>cap) { return false; }
+    buf[p++]='"';
+    for(;*s;s++) {
+        unsigned char c=(unsigned char)*s;
+        if(c=='"'||c=='\\') { if(p+2>cap) { return false; } buf[p++]='\\';buf[p++]=c; }
+        else if(c<0x20) { if(p+6>cap) { return false; } p+=(size_t)snprintf(buf+p,cap-p,"\\u%04x",c); }
+        else { if(p+1>cap) { return false; } buf[p++]=c; }
+    }
+    if(p+1>cap) { return false; }
+    buf[p++]='"';
+    *o=p;
+    return true;
+}
+static int image_publish_chunk(const image_frame_t *img,size_t off,size_t n,
+                              int seq,int count) {
+    size_t cap=sizeof(image_json)-1,o=0;
+    o+=(size_t)snprintf(image_json,cap,"{\"v\":1,\"type\":\"image\",\"node_id\":");
+    if(!json_put_string(image_json,cap,&o,node_role_id())) { return -1; }
+    o+=(size_t)snprintf(image_json+o,cap-o,",\"image_id\":");
+    if(!json_put_string(image_json,cap,&o,img->id)) { return -1; }
+    o+=(size_t)snprintf(image_json+o,cap-o,",\"name\":");
+    if(!json_put_string(image_json,cap,&o,img->id)) { return -1; }
+    if(o+48>cap) { return -1; }
+    o+=(size_t)snprintf(image_json+o,cap-o,",\"seq\":%d,\"count\":%d,\"total_bytes\":%lu,\"data\":\"",
+                        seq,count,(unsigned long)img->len);
+    if(o+n*4/3+4+3>cap) { return -1; }
+    o+=base64_encode(img->data+off,n,image_json+o);
+    image_json[o++]='"';
+    image_json[o++]='}';
+    image_json[o]='\0';
+    char topic[128];
+    snprintf(topic,sizeof(topic),"mesh/v1/nodes/%s/image",node_role_id());
+    return esp_mqtt_client_publish(client,topic,image_json,(int)o,1,false);
+}
 
 static size_t base64_encode(const uint8_t *src,size_t slen,char *dst) {
     static const char *T="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -92,41 +148,41 @@ static image_frame_t *image_current;   /* frame being streamed; NULL when idle *
 static size_t image_chunk_idx;
 static bool images_primed;
 
-/* Stream the oldest queued frame, one base64 chunk per call so the MQTT loop stays
- * responsive; runs from mqtt_task only. */
+/* Start of the frame currently streaming, for the IMG_DONE duration. */
+static int64_t image_start_ms;
+
+/* Stream the oldest queued frame one burst per loop; the synchronous write inside
+ * publish_limited blocks once the peer window is full, so the transport sets the
+ * pace. QoS 1 keeps each chunk in the outbox until the broker acknowledges it. */
+#define IMAGE_BURST 8
+
 static void image_upload_tick(void) {
     if(image_current==NULL) {
         image_current=image_upload_pop();
         if(image_current==NULL) { return; }
         image_chunk_idx=0;
+        image_start_ms=esp_timer_get_time()/1000;
     }
     const image_frame_t *img=image_current;
     size_t n_chunks=(img->len+IMAGE_CHUNK-1)/IMAGE_CHUNK;
     if(n_chunks==0) { n_chunks=1; }
-    size_t s=image_chunk_idx;
-    size_t off=s*IMAGE_CHUNK;
-    size_t n=img->len-off;
-    if(n>IMAGE_CHUNK) { n=IMAGE_CHUNK; }
-    char b64[IMAGE_CHUNK*4/3+4];
-    base64_encode(img->data+off,n,b64);
-    cJSON *body=app_message_new("image");
-    if(body) {
-        cJSON_AddStringToObject(body,"image_id",img->id);
-        cJSON_AddStringToObject(body,"name",img->id);
-        cJSON_AddNumberToObject(body,"seq",(double)s);
-        cJSON_AddNumberToObject(body,"count",(double)n_chunks);
-        cJSON_AddNumberToObject(body,"total_bytes",(double)img->len);
-        cJSON_AddStringToObject(body,"data",b64);
-        int mid=publish("image",body,1,false);
-        cJSON_Delete(body);
+    for(int i=0;i<IMAGE_BURST;i++) {
+        size_t s=image_chunk_idx;
+        size_t off=s*IMAGE_CHUNK;
+        size_t n=img->len-off;
+        if(n>IMAGE_CHUNK) { n=IMAGE_CHUNK; }
+        int mid=image_publish_chunk(img,off,n,(int)s,(int)n_chunks);
         /* Outbox backpressure: keep the chunk index so this chunk is retried. */
         if(mid<0) { return; }
-    }
-    if(s+1>=n_chunks) {
-        image_upload_release(image_current);
-        image_current=NULL;
-        image_chunk_idx=0;
-    } else {
+        if(s+1>=n_chunks) {
+            ESP_LOGI(TAG,"IMG_DONE id=%s bytes=%u chunks=%u stream_ms=%lld",
+                     img->id,(unsigned)img->len,(unsigned)n_chunks,
+                     (long long)(esp_timer_get_time()/1000-image_start_ms));
+            image_upload_release(image_current);
+            image_current=NULL;
+            image_chunk_idx=0;
+            return;
+        }
         image_chunk_idx++;
     }
 }
@@ -134,6 +190,17 @@ static void mqtt_event(void *ctx,esp_event_base_t base,int32_t id,void *data) {
     (void)ctx;(void)base;esp_mqtt_event_handle_t e=data;
     if(id==MQTT_EVENT_CONNECTED) {
         access_phase("MQTT_CONNECTED");
+        /* Nagle would withhold the sub-MSS tail of each TLS record until the
+         * root's delayed window update; image chunks are already aggregated, so
+         * send them immediately. */
+        esp_transport_handle_t transport=esp_mqtt_client_get_transport(client,MQTT_OVER_SSL_SCHEME);
+        int fd=transport?esp_transport_get_socket(transport):-1;
+        if(fd>=0) {
+            int one=1;
+            if(setsockopt(fd,IPPROTO_TCP,TCP_NODELAY,&one,sizeof(one))!=0) {
+                ESP_LOGW(TAG,"TCP_NODELAY failed fd=%d errno=%d",fd,errno);
+            }
+        }
         receiving=false;assembled=0;xEventGroupSetBits(state,CONNECTED);
         subscription=esp_mqtt_client_subscribe_single(client,command_topic,1);
         task_subscription=esp_mqtt_client_subscribe_single(client,task_topic,1);
@@ -334,7 +401,10 @@ static void mqtt_task(void *arg) {
             .session.protocol_ver=MQTT_PROTOCOL_V_3_1_1,.session.keepalive=15,
             .session.last_will={.topic=presence,.msg=will,.qos=1,.retain=true},
             .network.disable_auto_reconnect=true,.network.timeout_ms=15000,
-            .task.stack_size=8192,.buffer.size=1024,.buffer.out_size=1024,.outbox.limit=8192,
+            /* Keep a few chunks queued ahead of PUBACK, but bound the outbox to
+             * ~4 in-flight messages: every queued chunk is a 15 KiB allocation
+             * and a full 128 KiB outbox leaves too little heap for TLS. */
+            .task.stack_size=8192,.buffer.size=1024,.buffer.out_size=16384,.outbox.limit=65536,
         };
         xEventGroupClearBits(state,CONNECTED|SUBSCRIBED|CLOCKED|TASK_READY|LOST);xQueueReset(commands);
         client=esp_mqtt_client_init(&config);
@@ -376,7 +446,8 @@ static void mqtt_task(void *arg) {
 #endif
             }
 #if CONFIG_APP_IMAGE_SELFTEST_PERIOD_S > 0
-            else if(active && esp_timer_get_time()/1000-last_prime>=1000LL*CONFIG_APP_IMAGE_SELFTEST_PERIOD_S) {
+            else if(active && images_primed &&
+                    esp_timer_get_time()/1000-last_prime>=1000LL*CONFIG_APP_IMAGE_SELFTEST_PERIOD_S) {
                 image_upload_prime();
                 last_prime=esp_timer_get_time()/1000;
             }
@@ -402,7 +473,9 @@ static void mqtt_task(void *arg) {
                     }
                 }
             }
-            vTaskDelay(pdMS_TO_TICKS(50));
+            /* Retry a backpressured chunk or pick up the next queued frame
+             * shortly; idle polls stay slow so the task does not wake needlessly. */
+            vTaskDelay((image_current||image_upload_queued())?pdMS_TO_TICKS(5):pdMS_TO_TICKS(50));
         }
         task_agent_tick(false);
         parent_auth_online(false);

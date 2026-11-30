@@ -78,6 +78,8 @@ def main():
     parser.add_argument('--node-id',help='Unique device identity; isolates build and certificate per board')
     parser.add_argument('--ugv-id',help='UGV service identity (defaults to inventory association)')
     parser.add_argument('--transport', default='mqtt_serial', choices=('mqtt_serial',))
+    parser.add_argument('--target', default='esp32c6', choices=('esp32c6', 'esp32s31'),
+                        help='esp32s31 builds the high-speed root gateway only')
     parser.add_argument('--topology', default='chain', choices=('chain',))
     parser.add_argument('--port', help='Actual serial port of the intended board')
     parser.add_argument('--dry-run', action='store_true')
@@ -92,6 +94,8 @@ def main():
         parser.error('Provide --port with the COM port of the intended board.')
     if args.transport=='mqtt_serial' and not args.node_id and not args.dry_run:
         parser.error('MQTT device operations require --node-id. Specify the unique physical-board identity; defaults are not safe for multiple boards.')
+    if args.target=='esp32s31' and args.role!='ugv_root':
+        parser.error('--target esp32s31 builds the root gateway role only.')
     if args.transport == 'mqtt_serial' and args.topology != 'chain':
         parser.error('mqtt_serial currently supports the confirmed chain topology only.')
     project_root = Path(__file__).resolve().parents[1]
@@ -118,7 +122,7 @@ def main():
     firmware_root = project_root / 'firmware'
     build_dir = project_root / 'build' / 'mqtt_serial' / 'nodes' / node_id / (args.role+'-chain')
     if args.node_id:
-        build_dir = project_root / 'build' / args.transport / 'nodes' / node_id / (args.role+'-'+args.topology)
+        build_dir = project_root / 'build' / args.transport / 'nodes' / node_id / (args.role+'-'+args.topology+('-'+args.target if args.target!='esp32c6' else ''))
     negative_identity = project_root / 'runtime/tls-negative' / node_id
     if args.tls_test_untrusted_client:
         build_dir = project_root / 'build/mqtt_serial/tls-negative' / node_id / (args.role+'-'+args.topology)
@@ -142,6 +146,9 @@ def main():
         if not provisioned.is_file():
             provisioned = project_root / 'secrets/clock.defaults'
         defaults.append(provisioned)
+    target_defaults = firmware_root / 'configs/targets' / (args.target + '.defaults')
+    if target_defaults.is_file():
+        defaults.append(target_defaults)
     local_defaults = firmware_root / 'sdkconfig.local.defaults'
     if local_defaults.is_file():
         defaults.append(local_defaults)
@@ -193,16 +200,19 @@ def main():
         print('NEGATIVE TLS TEST: untrusted client CA; enrolled credentials remain unchanged.',flush=True)
 
     idf_args = ['-C', str(firmware_root), '-B', str(build_dir),
-                '-D', 'IDF_TARGET=esp32c6', '-D', 'SDKCONFIG=' + str(sdkconfig_path),
+                '-D', 'IDF_TARGET=' + args.target, '-D', 'SDKCONFIG=' + str(sdkconfig_path),
                 '-D', 'SDKCONFIG_DEFAULTS=' + ';'.join(str(p) for p in defaults)]
     idf_args.extend(['-D','MESH_TLS_TEST_IDENTITY_DIR=' + (negative_identity.as_posix() if args.tls_test_untrusted_client else '')])
     if args.port:
         idf_args.extend(['-p', args.port])
+    if args.target=='esp32s31':
+        idf_args.append('--preview')
     idf_args.append(args.action)
 
     if args.dry_run:
         print('Dry run: no build, download, flash, erase or serial connection.')
         print('Transport: ' + args.transport)
+        print('Target: ' + args.target)
         if args.transport=='mqtt_serial' and not args.node_id:
             print('Preview only: add --node-id before a real device operation.')
         print('Node ID: ' + node_id + '; UGV ID: ' + ugv_id)

@@ -2133,6 +2133,29 @@ static void esp_mqtt_task(void *pv)
                 }
             }
 
+            /* Local patch (Chang-An): the block above sends at most one queued
+             * message per receive wake-up, which pins a bulk upload to one
+             * message per PUBACK round trip no matter how large the outbox or
+             * the TCP window is. Drain the queue here so several messages are
+             * in flight at once. MQTT 5 receive-maximum is not enforced while
+             * draining; this project runs 3.1.1. */
+            if (client->mqtt_state.connection.information.protocol_ver != MQTT_PROTOCOL_V_5) {
+                for (int sent = 0; sent < 8; sent++) {
+                    outbox_item_handle_t queued = outbox_dequeue(client->outbox, QUEUED, NULL);
+                    if (!queued || mqtt_resend_queued(client, queued) != ESP_OK) {
+                        break;
+                    }
+                    if (client->mqtt_state.pending_msg_type == MQTT_MSG_TYPE_PUBLISH &&
+                            client->mqtt_state.pending_publish_qos == 0) {
+                        outbox_delete_item(client->outbox, queued);
+                    } else {
+                        outbox_set_tick(client->outbox, client->mqtt_state.pending_msg_id,
+                                        platform_tick_get_ms());
+                        outbox_set_pending(client->outbox, client->mqtt_state.pending_msg_id, TRANSMITTED);
+                    }
+                }
+            }
+
             if (process_keepalive(client) != ESP_OK) {
                 break;
             }

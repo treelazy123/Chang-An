@@ -1,0 +1,23 @@
+# ESP32-C6 leaf. lwIP socket sizes otherwise come from the shared
+# configs/profiles/mqtt_serial.defaults chain; this file pins them for the leaf's
+# role in this product:
+# - Console stays on the USB-Serial-JTAG port the flash and monitor commands use,
+#   so regenerating sdkconfig from defaults cannot silently move logs to the
+#   unconnected UART0 pins.
+# - The send buffer matches the root gateway's 64 KiB receive window: an image
+#   burst otherwise stalls on the leaf's own in-flight cap between PUBACKs.
+# - One image message is ~15 KiB. The 4 KiB default outbound TLS content length
+#   splits every publish into four records, each paying its own MAC, IV and
+#   socket-write overhead; 16 KiB keeps one publish in one record.
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# CONFIG_ESP_CONSOLE_UART_DEFAULT is not set
+CONFIG_ESP_CONSOLE_ROM_SERIAL_PORT_NUM=3
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=65535
+CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=16384
+
+# Re-prime the embedded self-test images only after the whole set has drained.
+# The 3 embedded frames take ~10 s at the measured ~600 KiB/s; a faster period
+# re-seeds the 5-deep queue before it drains and one image permanently dominates
+# the head (video-style drop-oldest), so the leaf only ever re-sends one figure.
+CONFIG_APP_IMAGE_SELFTEST_PERIOD_S=15

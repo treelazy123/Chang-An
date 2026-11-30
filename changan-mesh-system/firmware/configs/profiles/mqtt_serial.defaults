@@ -3,3 +3,7 @@ CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 CONFIG_MQTT_TRANSPORT_SSL=y
 CONFIG_MQTT_PROTOCOL_311=y
+# The root terminates each leaf MQTT flow and only accepts a limited receive
+# window, so the sender needs enough in-flight data to cover its window updates.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=49152
+CONFIG_LWIP_TCP_WND_DEFAULT=16384

@@ -1,0 +1,22 @@
+# ESP32-S31 root gateway: CherryUSB CDC-ACM on the USB-OTG High-Speed port.
+# The S31 module carries 16 MiB flash (verified via `esptool flash-id`); the IDF
+# default 2 MiB rejects the shared 8 MiB partition table.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_CHERRYUSB=y
+CONFIG_CHERRYUSB_DEVICE=y
+CONFIG_CHERRYUSB_DEVICE_SPEED_HS=y
+CONFIG_CHERRYUSB_DEVICE_DWC2_ESP=y
+CONFIG_CHERRYUSB_DEVICE_CDC_ACM=y
+
+# The console stays on UART0; the OTG port carries only the MUX1 tunnel.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# The root terminates every leaf MQTT/TCP flow in its own lwIP stack. The 5.7 KiB
+# default receive window admits less than one image chunk, and 32 KiB still caps
+# the uplink at roughly one window per tunnel round trip, so advertise the largest
+# window lwIP allows without window scaling. The receive mailbox follows the
+# recommended window/MSS + 2.
+CONFIG_LWIP_TCP_WND_DEFAULT=65535
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=16384
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=48

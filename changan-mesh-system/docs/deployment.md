@@ -13,7 +13,8 @@ runtime/ugv-root中的SQLite和journal、源码版本、依赖锁、每块板的
 先备份，不签发证书、不切换生产服务。现场执行前核对源和目标的root归属与任务目标。
 
 Jetson需另外验收Python/系统依赖、Mosquitto、USB驱动、端口权限和开机服务顺序。
-S31或其他网卡属于后续传输适配，不应改变节点身份、可信清单或任务恢复语义。
+S31 高速根节点已由 `feature/s31-root-hs` 分支适配，见 [S31 高速根节点](s31-root.md)；
+其他网卡仍属后续传输适配。更换根模块不改变节点身份、可信清单或任务恢复语义。
 
 未来汽车和Jetson各自通过公网/5G连接真实云端。当前车机只在本机通过HTTP/WS访问后台，
 不增加模拟云端，也不直接把本机HTTP端口暴露到公网。云端身份、授权与补传协议待实施。
@@ -22,8 +23,9 @@ S31或其他网卡属于后续传输适配，不应改变节点身份、可信�
 
 ## 根节点无人车硬件交接
 
-根节点无人车由主机和组网模块组成：主机暂为电脑，后续Jetson；组网模块当前C6。
-主机运行UGV Service、Mosquitto、USB桥接。根C6使用ugv_root角色、node_id=ugv-root，
+根节点无人车由主机和组网模块组成：主机暂为电脑，后续Jetson；组网模块默认为C6，
+`feature/s31-root-hs` 分支可换成 S31（见 [S31 高速根节点](s31-root.md)）。
+主机运行UGV Service、Mosquitto、USB桥接。根模块使用ugv_root角色、node_id=ugv-root，
 下级UGV/UAV/Micro依次为第2/3/4层。汽车终端不在Mesh中。
 
 交接时记录每块板node_id、role、root_id、固件版本、STA/AP MAC、实际COM口及供电。

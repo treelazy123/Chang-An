@@ -1613,7 +1613,7 @@
     },
     {
       "path": "components/mesh_lite/CMakeLists.txt",
-      "sha256": "2b61c22d90eab08c6891b7903ffe2660a908c2193d6403884356bbcfb5eb300e"
+      "sha256": "394b154c99ea4994267d053b98e0fbf446c2ff0edec73b3dd6e9415f28eb4191"
     },
     {
       "path": "components/mesh_lite/idf_component.yml",
@@ -2245,7 +2245,7 @@
     },
     {
       "path": "components/mqtt/mqtt_client.c",
-      "sha256": "83e5a7065b8774dce83dd6b9be0163caed3a4fdbbd7de38b328e7e01911487dc"
+      "sha256": "32d7c8227fad9b4766f9416ce4c83a775eed0a0faff3a1ca528cb0e7c3185032"
     },
     {
       "path": "components/mqtt/pyproject.toml",

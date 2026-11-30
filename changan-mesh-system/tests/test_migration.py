@@ -68,13 +68,13 @@ class BuildConfiguration(unittest.TestCase):
             self.assertNotEqual(0, result.returncode)
             self.assertIn('Provide --port', result.stderr)
 
-    def test_partition_preserves_nvs_and_fits_two_mib(self):
+    def test_partition_preserves_nvs_and_fits_eight_mib(self):
         lines = (ROOT/'firmware/partitions.csv').read_text(encoding='utf-8').splitlines()
         partitions = [line.split(',') for line in lines if line.strip() and not line.startswith('#')]
         nvs, phy, app = [[field.strip() for field in row] for row in partitions]
         self.assertEqual((0x9000, 0x6000), (int(nvs[3], 0), int(nvs[4], 0)))
         self.assertEqual(0x10000, int(app[3], 0))
-        self.assertEqual(0x200000, int(app[3], 0) + int(app[4], 0))
+        self.assertEqual(0x800000, int(app[3], 0) + int(app[4], 0))
 
 
 if __name__ == '__main__':

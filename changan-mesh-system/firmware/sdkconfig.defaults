@@ -17,10 +17,10 @@ CONFIG_BRIDGE_ETHERNET_NETIF_ENABLE=n
 CONFIG_MESH_LITE_PROV_ENABLE=n
 CONFIG_ESP_MESH_LITE_OTA_ENABLE=n
 
-# Application partition layout for the ESP32-C6 board with 2 MiB Flash.
+# Application partition layout for the ESP32-C6FH8 board with 8 MiB Flash.
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
-CONFIG_ESPTOOLPY_FLASHSIZE_2MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 
 # Listener + three end-to-root sessions, with spare sockets for mesh internals.
 CONFIG_LWIP_MAX_SOCKETS=16

@@ -1,4 +1,7 @@
-set(req app_protocol parent_policy parent_auth service_discovery node_role esp_netif esp_timer lwip freertos log esp_driver_usb_serial_jtag mqtt mbedtls nvs_flash task_agent image_upload)
+set(req app_protocol parent_policy parent_auth service_discovery node_role esp_netif esp_timer lwip freertos log mqtt mbedtls nvs_flash task_agent image_upload tunnel_io)
+if(NOT IDF_TARGET STREQUAL "esp32s31")
+    list(APPEND req esp_driver_usb_serial_jtag)
+endif()
 set(embedded)
 if(CONFIG_APP_TRANSPORT_MQTT_SERIAL AND NOT CONFIG_APP_ROLE_UGV_ROOT)
     set(mqtt_identity_dir "${MESH_SYSTEM_ROOT}/secrets/${CONFIG_APP_NODE_ID}")
@@ -22,7 +25,8 @@ if(CONFIG_APP_TRANSPORT_MQTT_SERIAL AND CONFIG_APP_ROLE_UGV_ROOT)
 endif()
 idf_component_register(SRCS ${sources} INCLUDE_DIRS "include"
     REQUIRES ${req} EMBED_TXTFILES ${embedded})
-if(CONFIG_APP_TRANSPORT_MQTT_SERIAL AND CONFIG_APP_ROLE_UGV_ROOT AND
+if(NOT IDF_TARGET STREQUAL "esp32s31" AND
+   CONFIG_APP_TRANSPORT_MQTT_SERIAL AND CONFIG_APP_ROLE_UGV_ROOT AND
    (CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG OR CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG))
     message(FATAL_ERROR "UGV MQTT tunnel reserves native USB; choose UART0 and secondary None")
 endif()

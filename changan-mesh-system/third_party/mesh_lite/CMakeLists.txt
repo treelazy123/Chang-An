@@ -20,8 +20,36 @@ idf_component_register(SRCS "${srcs}"
 
 string(CONCAT LIBS "esp_mesh_lite_" "${IDF_TARGET}")
 
+if(IDF_TARGET STREQUAL "esp32s31")
+    # Public mesh_lite ships no S31 archive. The C61 core is the same closed
+    # RISC-V implementation and calls only generic ESP-IDF APIs, so relabel its
+    # float ABI for the S31 ilp32f toolchain. Replace with the official library
+    # once Espressif publishes it.
+    set(LIBS esp_mesh_lite_esp32s31)
+    set(_mesh_lite_source ${CMAKE_CURRENT_SOURCE_DIR}/lib/libesp_mesh_lite_esp32c61.a)
+    set(_mesh_lite_s31 ${CMAKE_BINARY_DIR}/mesh_lite/libesp_mesh_lite_esp32s31.a)
+    set(_mesh_lite_patch ${MESH_SYSTEM_ROOT}/tools/patch_mesh_lite_lib.py)
+    if(NOT EXISTS "${_mesh_lite_s31}" OR "${_mesh_lite_source}" IS_NEWER_THAN "${_mesh_lite_s31}"
+       OR "${_mesh_lite_patch}" IS_NEWER_THAN "${_mesh_lite_s31}")
+        idf_build_get_property(_mesh_lite_python PYTHON)
+        execute_process(
+            COMMAND "${_mesh_lite_python}" "${_mesh_lite_patch}"
+                    --archive "${_mesh_lite_source}" --output "${_mesh_lite_s31}"
+                    --ar "${CMAKE_AR}" --objcopy "${CMAKE_OBJCOPY}"
+            RESULT_VARIABLE _mesh_lite_result)
+        if(NOT _mesh_lite_result EQUAL 0)
+            message(FATAL_ERROR "Could not prepare the ESP32-S31 Mesh-Lite core library.")
+        endif()
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${_mesh_lite_source}" "${_mesh_lite_patch}")
+    set(_mesh_lite_archive ${_mesh_lite_s31})
+else()
+    set(_mesh_lite_archive ${CMAKE_CURRENT_SOURCE_DIR}/lib/lib${LIBS}.a)
+endif()
+
 add_library(${LIBS} STATIC IMPORTED)
-set_property(TARGET ${LIBS} PROPERTY IMPORTED_LOCATION ${CMAKE_CURRENT_SOURCE_DIR}/lib/lib${LIBS}.a)
+set_property(TARGET ${LIBS} PROPERTY IMPORTED_LOCATION ${_mesh_lite_archive})
 target_link_libraries(${COMPONENT_LIB} INTERFACE ${LIBS})
 set_property(TARGET ${LIBS} APPEND PROPERTY INTERFACE_LINK_LIBRARIES ${COMPONENT_LIB})
 

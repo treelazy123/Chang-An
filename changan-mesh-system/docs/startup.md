@@ -10,9 +10,9 @@
 | --- | --- | --- |
 | Mosquitto | Jetson | 消息中转 |
 | UGV Service | Jetson | 节点管理、任务调度、图片落盘 |
-| USB 桥接 | Jetson | 根 C6 与 Jetson 之间的串口隧道 |
+| USB 桥接 | Jetson | 根节点与 Jetson 之间的串口隧道 |
 | 车机终端 | 笔记本 | 查看节点、下发任务 |
-| 根 C6（`ugv-root`） | 车上 | Mesh 网关 |
+| 根节点（`ugv-root`） | 车上 | Mesh 网关；C6 或高速 S31（见 `docs/s31-root.md`） |
 | 叶子 C6（如 `ugv-001`） | 车上 | 第 2 层执行节点与图片上传 |
 
 部署文件：
@@ -147,6 +147,18 @@ sudo systemctl start changan-bridge
 - Linux 端口形如 `/dev/ttyACM0`，Windows 形如 `COM5`，以实物为准。
 - 可用 `ls /dev/serial/by-id/` 或插拔设备确认端口。
 - 从旧架构升级时，首次构建该节点加一次 `--reset-config`；不要擦除 NVS，不要重新签发证书。
+
+### 高速根节点（ESP32-S31）
+
+`feature/s31-root-hs` 分支支持用 S31 替代根 C6，USB 链路升级为 480 Mbps：
+
+```bash
+.venv/bin/python tools/lab.py --role ugv_root --node-id ugv-root --target esp32s31 build
+.venv/bin/python tools/lab.py --role ugv_root --node-id ugv-root --target esp32s31 --port /dev/ttyUSB0 flash
+```
+
+烧录走板载 CP210x UART，数据口是 USB-OTG；Jetson 桥接的 `--port` 要换成 S31 的
+by-id 路径。完整说明与 mesh_lite 处理方式见 `docs/s31-root.md`。
 
 ## 四、完整启动顺序
 

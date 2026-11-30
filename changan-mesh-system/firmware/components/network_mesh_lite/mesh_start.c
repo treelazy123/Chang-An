@@ -131,11 +131,16 @@ void network_mesh_lite_start(void)
         ESP_ERROR_CHECK(esp_mesh_lite_set_allowed_level(fixed_level));
     }
 
-    ESP_LOGI(TAG, "BOOT node=%s role=%s topology=%s fixed_level=%u target=esp32c6 idf=%s",
+    ESP_LOGI(TAG, "BOOT node=%s role=%s topology=%s fixed_level=%u target=%s idf=%s",
              node_role_id(), node_role_name(), node_topology_name(),
-             (unsigned)fixed_level, esp_get_idf_version());
+             (unsigned)fixed_level, CONFIG_IDF_TARGET, esp_get_idf_version());
     ESP_ERROR_CHECK(parent_auth_init());
     ESP_ERROR_CHECK(parent_policy_init());
     esp_mesh_lite_start();
+    if (node_role_is_leaf()) {
+        /* Modem sleep adds long wake-up stalls to the MQTT/TLS upload path;
+         * leaves are vehicle-powered, so keep the radio awake. */
+        ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
+    }
 }
 

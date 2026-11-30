@@ -16,7 +16,11 @@ def render_broker_config(*, ca_file,server_cert,server_key,acl_file,listeners=((
         if (address,port) in seen:raise ValueError('Duplicate listener')
         seen.add((address,port));rows.append(f'listener {port} {address}')
         # TLS material and authentication are listener-specific, including loopback.
+        # Pin the TLS 1.2 suite to AES-CBC: the ESP32-C6 leaves have no hardware
+        # GCM, so an AES-GCM suite drops image upload to ~1 MB/s, while CBC uses the
+        # AES-DMA path at many times that rate.
         rows += ['allow_anonymous false','require_certificate true','use_identity_as_username true',
-                 'use_username_as_clientid true','tls_version tlsv1.2',*paths]
-    rows += ['max_packet_size 2048','persistence false','log_type error','log_type warning','log_type notice']
+                 'use_username_as_clientid true','tls_version tlsv1.2',
+                 'ciphers ECDHE-ECDSA-AES128-SHA256',*paths]
+    rows += ['max_packet_size 16384','persistence false','log_type error','log_type warning','log_type notice']
     return '\n'.join(rows)+'\n'

@@ -3,9 +3,10 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/* Maximum bytes the frame queue will buffer per frame. */
+/* Maximum bytes the frame queue will buffer per frame. Self-test assets are
+ * flash-resident, so this is bounded by the factory partition, not the heap. */
 #ifndef IMAGE_FRAME_MAX
-#define IMAGE_FRAME_MAX 32768
+#define IMAGE_FRAME_MAX (8 * 1024 * 1024)
 #endif
 
 /* Static embedded asset (see image_assets.gen.h); internal to this component. */
@@ -21,6 +22,7 @@ typedef struct {
     char id[33];
     uint8_t *data;
     size_t len;
+    bool owned;   /* true when data lives on the heap and must be freed */
 } image_frame_t;
 
 /* Call once from a task context before any other API. */

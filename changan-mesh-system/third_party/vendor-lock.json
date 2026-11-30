@@ -62,10 +62,19 @@
       "archive_sha256": "294f33a6bbf4863b3450f8a3731e736dfa799c0f889ccb14a6f38e168fe86b63",
       "license": "Apache-2.0",
       "note": "Official tag archive; examples/test/.github excluded; no library source patches."
+    },
+    {
+      "component": "cherryusb",
+      "directory": "third_party/cherryusb",
+      "version": "1.6.1",
+      "registry_component_hash": "cherry-embedded/cherryusb@1.6.1",
+      "license": "Apache-2.0",
+      "note": "Taken from the S31-USB-TEST managed_components copy; docs, demo, tools, tests, non-dwc2 ports and non-IDF platforms removed. Used by the esp32s31 root profile."
     }
   ],
   "local_changes": {
-    "mesh_lite/CMakeLists.txt": "Local cjson and bridge dependencies; IDF 6.1 adapter; legacy provisioning explicitly unsupported.",
+    "mesh_lite/CMakeLists.txt": "Local cjson and bridge dependencies; IDF 6.1 adapter; legacy provisioning explicitly unsupported; esp32s31 links a build-time ABI-relabelled ESP32-C61 core (tools/patch_mesh_lite_lib.py) until an official S31 library is published.",
+    "tunnel_io/tunnel_io_s31.c": "ESP32-S31 root USB-OTG HS CDC-ACM byte stream; CherryUSB supplies the device stack, MUX1 framing is unchanged.",
     "mesh_lite/src/esp_mesh_lite_idf61.c": "Provide old netif iterator ABI through TCP/IP execution; requires stable interface lifetime.",
     "iot_bridge/CMakeLists.txt": "Explicit modern dependencies; optional modem; no SDK patch application.",
     "iot_bridge/src/bridge_wifi.c": "WIFI_IF constants and bounded SoftAP SSID read.",
