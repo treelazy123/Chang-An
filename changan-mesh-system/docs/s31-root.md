@@ -46,11 +46,19 @@ uv sync --locked
 .venv/bin/python tools/lab.py --role ugv_root --node-id ugv-root --target esp32s31 --port /dev/ttyUSB0 flash
 ```
 
+叶子 C6 与 S31 根配对时：
+
+```bash
+.venv/bin/python tools/lab.py --role ugv --node-id ugv-001 --root-usb-hs build
+```
+
 - 构建目录：`build/mqtt_serial/nodes/ugv-root/ugv_root-chain-esp32s31`，与 C6 缓存隔离。
 - `lab.py` 对 S31 自动加 `--preview`（IDF 6.1 中 esp32s31 为预览目标）。
 - 不要擦除 NVS，不要重新签发证书；根的凭据在 `secrets/ugv-root/` 与 Jetson 端
   `/etc/changan/pki/` 保持原样。
-- 叶子 C6 仍按原命令构建（默认 `--target esp32c6`），固件无需改动。
+- 与 S31 根配对的叶子 C6 构建时加 `--root-usb-hs`：outbox 提到 64 KiB，允许 4 个
+  图片分块在途。与 C6 根配对时不要加，保持 32 KiB，否则 TLS 分配会失败。构建目录
+  以 `-hs` 区分，两种部署可并存。
 
 ## Jetson 侧
 
@@ -99,9 +107,10 @@ C6 根节点的固件与构建缓存不受本分支影响。
 
 - mesh 核心是 C61 库的 ABI 修正版，未经乐鑫确认；实机需要验证入网、层级、父节点
   认证与多跳。若出现异常，优先换用官方 S31 SDK。
-- 叶子 C6 的上行已按实测调优：分块 4096→8192 B（编码后约 10.9 KB，broker
+- 叶子 C6 的上行已按实测调优：分块 11264 B（编码后约 15 KB，broker
   `max_packet_size` 与宿主控制器图片入站上限均为 16384）、流式期间循环间隔
-  50→20 ms、叶子 `SND_BUF`/outbox 49152、关闭 STA modem 休眠并开启
+  5 ms、叶子 `SND_BUF` 65535；outbox 在 C6 根部署为 32 KiB，与 S31 根配对时
+  `--root-usb-hs` 提到 64 KiB（4 块在途）；关闭 STA modem 休眠并开启
   `TCP_NODELAY`；根节点把 lwIP
   接收窗口从 5.7 KiB 提到 32 KiB、`RECVMBOX_SIZE` 提到 32，并修正了隧道数据帧
   预算（`recv` 上限扣除 20 B MUX 头）导致的会话重置。内嵌自测素材为 10 张

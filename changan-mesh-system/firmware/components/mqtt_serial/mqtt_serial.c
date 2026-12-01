@@ -77,11 +77,22 @@ static int publish(const char *suffix,const cJSON *body,int qos,bool retain) {
  */
 /* Chunk size trades round trips for memory: the broker rejects packets above
  * 16 KiB, so 11 KiB of payload (14.7 KiB once base64 encoded, plus the envelope
- * and topic) is the ceiling. */
+ * and topic) is the ceiling. The bound is the broker's, so S31 and C6 use the
+ * same value. */
 #define IMAGE_CHUNK 11264
 /* Base64 of IMAGE_CHUNK plus the JSON envelope; larger than APP_JSON_MAX, which is
  * sized for command traffic. */
 #define IMAGE_JSON_MAX 16384
+/* Outbox budget is selected per deployment by CONFIG_APP_ROOT_USB_HS: every
+ * queued chunk is a ~15 KiB allocation pinned until PUBACK. The C6 leaf can
+ * keep only ~2 in flight before TLS and the next chunk fail to allocate; with
+ * an S31 root, which drains over the 16 KiB USB tunnel, 4 fit. The root side's
+ * target split lives in serial_tunnel.c: 16 KiB frames on S31, 1 KiB on C6. */
+#if CONFIG_APP_ROOT_USB_HS
+#define IMAGE_OUTBOX_LIMIT 65536
+#else
+#define IMAGE_OUTBOX_LIMIT 32768
+#endif
 /* The encoded envelope plus the base64 body of one chunk. */
 static char image_json[IMAGE_JSON_MAX+1];
 static size_t base64_encode(const uint8_t *src,size_t slen,char *dst);
@@ -401,11 +412,9 @@ static void mqtt_task(void *arg) {
             .session.protocol_ver=MQTT_PROTOCOL_V_3_1_1,.session.keepalive=15,
             .session.last_will={.topic=presence,.msg=will,.qos=1,.retain=true},
             .network.disable_auto_reconnect=true,.network.timeout_ms=15000,
-            /* Keep a few chunks queued ahead of PUBACK, but bound the outbox to
-             * ~2 in-flight messages: every queued chunk is a 15 KiB allocation
-             * and a larger outbox leaves too little heap for TLS on the C6
-             * leaf, which then cannot allocate the next chunk or a ping. */
-            .task.stack_size=8192,.buffer.size=1024,.buffer.out_size=16384,.outbox.limit=32768,
+            /* Keep a few chunks queued ahead of PUBACK; IMAGE_OUTBOX_LIMIT
+             * selects the per-target budget described above. */
+            .task.stack_size=8192,.buffer.size=1024,.buffer.out_size=16384,.outbox.limit=IMAGE_OUTBOX_LIMIT,
         };
         xEventGroupClearBits(state,CONNECTED|SUBSCRIBED|CLOCKED|TASK_READY|LOST);xQueueReset(commands);
         client=esp_mqtt_client_init(&config);

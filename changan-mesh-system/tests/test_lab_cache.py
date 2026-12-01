@@ -4,7 +4,7 @@ import sys
 import tempfile
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from lab import execute_idf, backup_config, config_mismatches, expected_config
+from lab import execute_idf, backup_config, config_mismatches, expected_config, root_usb_hs_mismatches
 
 class CacheRepair(unittest.TestCase):
     def setUp(self):
@@ -95,4 +95,11 @@ class ConfigReset(unittest.TestCase):
         differences=config_mismatches(self.config,expected_config('ugv','ugv-001','ugv-root'))
         self.assertIn('CONFIG_APP_ARCHITECTURE_VERSION: cached=2, expected=3',differences)
         self.assertIn('CONFIG_APP_UGV_NODE_ID: cached="ugv-001", expected="ugv-root"',differences)
+    def test_outbox_variant_must_match_the_configured_root(self):
+        self.config.write_text('CONFIG_APP_ROLE_UGV=y\n')
+        self.assertEqual([],root_usb_hs_mismatches(self.config,False))
+        self.assertIn('expected=y',root_usb_hs_mismatches(self.config,True)[0])
+        self.config.write_text('CONFIG_APP_ROOT_USB_HS=y\n')
+        self.assertEqual([],root_usb_hs_mismatches(self.config,True))
+        self.assertIn('cached=y',root_usb_hs_mismatches(self.config,False)[0])
 if __name__=='__main__': unittest.main()

@@ -8,6 +8,16 @@ menu "Changan UGV root mesh"
     config APP_ROOT_GATEWAY
         bool
         default y if APP_ROLE_UGV_ROOT
+    config APP_ROOT_USB_HS
+        bool "Leaf built against the ESP32-S31 high-speed root"
+        depends on !APP_ROOT_GATEWAY
+        default n
+        help
+          Allow four image chunks in flight (64 KiB MQTT outbox) instead of
+          two. Safe only when the mesh root is the ESP32-S31 gateway, whose
+          16 KiB USB frames and 64 KiB receive window drain chunks quickly.
+          With a C6 root, queued chunks exhaust the leaf heap and the TLS
+          allocation fails, so leave this off.
     choice APP_DEVICE_ROLE
         prompt "Device role"
         default APP_ROLE_UGV_ROOT

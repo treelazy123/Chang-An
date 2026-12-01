@@ -1,0 +1,6 @@
+# Leaf/relay build paired with the ESP32-S31 root gateway.
+# The S31's 16 KiB USB tunnel frames and 64 KiB receive window drain image
+# chunks quickly, so the leaf can keep four ~15 KiB chunks in flight instead
+# of two. Do not use with a C6 root: the slower root pins those chunks in the
+# leaf heap until TLS allocation fails.
+CONFIG_APP_ROOT_USB_HS=y

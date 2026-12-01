@@ -32,6 +32,13 @@ def config_mismatches(path, expected):
             for key,value in expected.items() if actual.get(key)!=value]
 
 
+def root_usb_hs_mismatches(path, root_usb_hs):
+    cached='y' if read_config(path).get('CONFIG_APP_ROOT_USB_HS')=='y' else '<unset>'
+    expected='y' if root_usb_hs else '<unset>'
+    return [] if cached==expected else [
+        f'CONFIG_APP_ROOT_USB_HS: cached={cached}, expected={expected}']
+
+
 def backup_config(path, project_root, role, node_id):
     """Archive only sdkconfig, never credentials, NVS or the whole build tree."""
     path=Path(path)
@@ -81,6 +88,8 @@ def main():
     parser.add_argument('--target', default='esp32c6', choices=('esp32c6', 'esp32s31'),
                         help='esp32s31 builds the high-speed root gateway only')
     parser.add_argument('--topology', default='chain', choices=('chain',))
+    parser.add_argument('--root-usb-hs',action='store_true',
+                        help='Non-root build against the ESP32-S31 root: allow four image chunks in flight (64 KiB outbox); leave off for a C6 root')
     parser.add_argument('--port', help='Actual serial port of the intended board')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--reset-config',action='store_true',help='Back up a matching device sdkconfig and regenerate current defaults; never bypass identity checks')
@@ -96,6 +105,8 @@ def main():
         parser.error('MQTT device operations require --node-id. Specify the unique physical-board identity; defaults are not safe for multiple boards.')
     if args.target=='esp32s31' and args.role!='ugv_root':
         parser.error('--target esp32s31 builds the root gateway role only.')
+    if args.root_usb_hs and args.role=='ugv_root':
+        parser.error('--root-usb-hs is for non-root builds; select the S31 gateway with --target esp32s31.')
     if args.transport == 'mqtt_serial' and args.topology != 'chain':
         parser.error('mqtt_serial currently supports the confirmed chain topology only.')
     project_root = Path(__file__).resolve().parents[1]
@@ -120,9 +131,10 @@ def main():
     except (ValueError,OSError) as exc:
         parser.error(str(exc))
     firmware_root = project_root / 'firmware'
-    build_dir = project_root / 'build' / 'mqtt_serial' / 'nodes' / node_id / (args.role+'-chain')
+    variant = '-hs' if args.root_usb_hs else ''
+    build_dir = project_root / 'build' / 'mqtt_serial' / 'nodes' / node_id / (args.role+'-chain'+variant)
     if args.node_id:
-        build_dir = project_root / 'build' / args.transport / 'nodes' / node_id / (args.role+'-'+args.topology+('-'+args.target if args.target!='esp32c6' else ''))
+        build_dir = project_root / 'build' / args.transport / 'nodes' / node_id / (args.role+'-'+args.topology+('-'+args.target if args.target!='esp32c6' else '')+variant)
     negative_identity = project_root / 'runtime/tls-negative' / node_id
     if args.tls_test_untrusted_client:
         build_dir = project_root / 'build/mqtt_serial/tls-negative' / node_id / (args.role+'-'+args.topology)
@@ -131,6 +143,7 @@ def main():
     cached=read_config(sdkconfig_path)
     mismatches=config_mismatches(sdkconfig_path,expected) if sdkconfig_path.is_file() else []
     if sdkconfig_path.is_file():
+        mismatches+=root_usb_hs_mismatches(sdkconfig_path,args.root_usb_hs)
         if args.reset_config:
             if cached.get('CONFIG_APP_NODE_ID')!='"'+node_id+'"' or cached.get('CONFIG_APP_ROLE_'+args.role.upper())!='y':
                 parser.error('Cached device identity/role differs; --reset-config cannot bypass this check. Inspect '+str(sdkconfig_path))
@@ -142,6 +155,8 @@ def main():
                 firmware_root / 'configs/topologies' / (args.topology + '.defaults')]
     if args.transport == 'mqtt_serial':
         defaults.append(firmware_root / 'configs/profiles/mqtt_serial.defaults')
+        if args.root_usb_hs:
+            defaults.append(firmware_root / 'configs/profiles/root_usb_hs.defaults')
         provisioned = project_root / 'secrets' / node_id / 'clock.defaults'
         if not provisioned.is_file():
             provisioned = project_root / 'secrets/clock.defaults'
@@ -254,7 +269,8 @@ def main():
         print('Previous sdkconfig backed up to '+str(backup),flush=True)
 
     def verify_generated_config():
-        differences=config_mismatches(sdkconfig_path,expected)
+        differences=(config_mismatches(sdkconfig_path,expected)
+                     +root_usb_hs_mismatches(sdkconfig_path,args.root_usb_hs))
         if differences:raise ValueError('Generated sdkconfig is not valid; requested action stopped:\n  '+'\n  '.join(differences))
 
     print('IDF: ' + version.stdout.strip(), flush=True)
