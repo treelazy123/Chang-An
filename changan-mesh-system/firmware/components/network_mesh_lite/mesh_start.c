@@ -32,7 +32,10 @@ static void ap_peer_event(void *arg, esp_event_base_t base, int32_t event_id, vo
     (void)arg;
     (void)base;
     if(base==WIFI_EVENT && event_id==WIFI_EVENT_STA_DISCONNECTED) {
-        parent_auth_disconnected();
+        /* The root has no parent: its relay grant comes from the USB host and
+         * must survive router/scan STA disconnects, or children stop being
+         * authorized after the first lease expires. */
+        if(!node_role_is_root()) { parent_auth_disconnected(); }
         const wifi_event_sta_disconnected_t *event=data;
         if(event) {
             ESP_LOGW(TAG,"STA_DISCONNECTED node=%s reason=%u parent=" MACSTR,

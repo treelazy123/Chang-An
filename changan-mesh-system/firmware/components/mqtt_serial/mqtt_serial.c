@@ -402,9 +402,10 @@ static void mqtt_task(void *arg) {
             .session.last_will={.topic=presence,.msg=will,.qos=1,.retain=true},
             .network.disable_auto_reconnect=true,.network.timeout_ms=15000,
             /* Keep a few chunks queued ahead of PUBACK, but bound the outbox to
-             * ~4 in-flight messages: every queued chunk is a 15 KiB allocation
-             * and a full 128 KiB outbox leaves too little heap for TLS. */
-            .task.stack_size=8192,.buffer.size=1024,.buffer.out_size=16384,.outbox.limit=65536,
+             * ~2 in-flight messages: every queued chunk is a 15 KiB allocation
+             * and a larger outbox leaves too little heap for TLS on the C6
+             * leaf, which then cannot allocate the next chunk or a ping. */
+            .task.stack_size=8192,.buffer.size=1024,.buffer.out_size=16384,.outbox.limit=32768,
         };
         xEventGroupClearBits(state,CONNECTED|SUBSCRIBED|CLOCKED|TASK_READY|LOST);xQueueReset(commands);
         client=esp_mqtt_client_init(&config);
