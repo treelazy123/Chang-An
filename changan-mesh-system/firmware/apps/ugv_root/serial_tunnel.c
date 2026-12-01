@@ -226,7 +226,11 @@ static void tunnel_task(void *arg) {
             if((!c->open || c->waiting || c->used) && now_ms()>c->deadline) { drop=true; }
             if(drop) { frame(CLOSE,i,c->token,0,NULL,0);close_channel(i); }
         }
-        vTaskDelay(pdMS_TO_TICKS(CONFIG_IDF_TARGET_ESP32S31 ? 1 : 5));
+#if CONFIG_IDF_TARGET_ESP32S31
+        vTaskDelay(pdMS_TO_TICKS(1));
+#else
+        vTaskDelay(pdMS_TO_TICKS(5));
+#endif
     }
 }
 esp_err_t serial_tunnel_start(void) {
