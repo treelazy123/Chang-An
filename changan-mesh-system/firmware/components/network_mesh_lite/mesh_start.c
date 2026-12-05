@@ -14,6 +14,7 @@
 #include "esp_wifi.h"
 #include "nvs_flash.h"
 #include "esp_bridge.h"
+#include "esp_bridge_config.h"
 #include "esp_mesh_lite.h"
 #include "node_role.h"
 #include "network_mesh_lite.h"
@@ -86,25 +87,26 @@ void network_mesh_lite_start(void)
     ESP_ERROR_CHECK(esp_bridge_wifi_set_config(WIFI_IF_STA, &station_config));
 
     wifi_config_t ap_config = {0};
-    /* IoT-Bridge appends the MAC suffix when the shared default enables it. */
-    snprintf((char *)ap_config.ap.ssid, sizeof(ap_config.ap.ssid), "%.20s",
-             CONFIG_APP_SOFTAP_PREFIX);
+    static char ssid[sizeof(ap_config.ap.ssid) + 1];
+    node_role_radio_name(node_role_id(), ssid, sizeof(ssid));
+    ap_config.ap.ssid_len = strlen(ssid);
+    memcpy(ap_config.ap.ssid, ssid, ap_config.ap.ssid_len);
     snprintf((char *)ap_config.ap.password, sizeof(ap_config.ap.password),
              "%s", CONFIG_APP_SOFTAP_PASSWORD);
     ap_config.ap.channel = CONFIG_APP_MESH_CHANNEL;
-    ESP_ERROR_CHECK(esp_bridge_wifi_set_config(WIFI_IF_AP, &ap_config));
+    ap_config.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    ap_config.ap.max_connection = BRIDGE_SOFTAP_MAX_CONNECT_NUMBER;
+    /* Apply the final SSID even when an existing sdkconfig enables the Bridge suffix. */
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_config));
 
     esp_mesh_lite_config_t config = ESP_MESH_LITE_DEFAULT_INIT();
+    config.softap_ssid = ssid;
     config.join_mesh_ignore_router_status = true;
     config.join_mesh_without_configured_wifi = !node_role_is_root();
     config.leaf_node = node_role_is_leaf();
     // Observe scan completion before the core selects/connects in its event handler.
     ESP_ERROR_CHECK(mesh_access_init());
     esp_mesh_lite_init(&config);
-    wifi_config_t applied_ap = {0};
-    ESP_ERROR_CHECK(esp_wifi_get_config(WIFI_IF_AP, &applied_ap));
-    char ssid[sizeof(applied_ap.ap.ssid) + 1] = {0};
-    memcpy(ssid, applied_ap.ap.ssid, sizeof(applied_ap.ap.ssid));
     ESP_ERROR_CHECK(esp_mesh_lite_set_softap_info(ssid, CONFIG_APP_SOFTAP_PASSWORD));
     if (node_role_is_leaf()) {
         /* Mesh-Lite initializes AP bookkeeping, but leaves must not serve a LAN. */
@@ -121,6 +123,8 @@ void network_mesh_lite_start(void)
             ESP_ERROR_CHECK(esp_netif_set_ip_info(ap, &empty));
         }
         ESP_LOGI(TAG, "AP_DISABLED node=%s mode=STA", node_role_id());
+    } else {
+        ESP_LOGI(TAG, "AP_SSID node=%s ssid=%s", node_role_id(), ssid);
     }
 
     if (!node_role_is_root()) {

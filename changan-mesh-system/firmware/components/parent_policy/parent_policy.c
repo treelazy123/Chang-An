@@ -52,21 +52,16 @@ static const uint8_t *candidate(const uint8_t *mac)
     /* Mesh-Lite copies the returned SSID immediately; static storage outlives callback. */
     static uint8_t ssid[33];
     char expected_parent[33]={0};
+    char verified_parent[33];
     xSemaphoreTake(lock,portMAX_DELAY);
     bool automatic=!strcmp(policy.mode,"auto") || fallback;
     bool allowed=mac && (automatic || !memcmp(mac,allowed_mac,6));
-    if (allowed && !automatic) { memcpy(ssid,policy.ssid,sizeof(ssid));memcpy(expected_parent,policy.parent,sizeof(expected_parent)); }
+    if (allowed && !automatic) { memcpy(expected_parent,policy.parent,sizeof(expected_parent)); }
     xSemaphoreGive(lock);
     if (!allowed) { return NULL; }
-    if (!parent_auth_candidate(mac,expected_parent)) { return NULL; }
-    if (automatic) {
-        /* Match mesh_start's shared SSID convention without consuming scan records. */
-#if CONFIG_BRIDGE_SOFTAP_SSID_END_WITH_THE_MAC
-        snprintf((char *)ssid,sizeof(ssid),"%.20s_%02x%02x%02x",CONFIG_APP_SOFTAP_PREFIX,mac[3],mac[4],mac[5]);
-#else
-        snprintf((char *)ssid,sizeof(ssid),"%.20s",CONFIG_APP_SOFTAP_PREFIX);
-#endif
-    }
+    if (!parent_auth_candidate_identity(mac,expected_parent,verified_parent)) { return NULL; }
+    /* Use the authenticated identity so cached policies survive the SSID change. */
+    node_role_radio_name(verified_parent,(char *)ssid,sizeof(ssid));
     return ssid;
 }
 static void policy_task(void *arg)

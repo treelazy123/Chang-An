@@ -2,10 +2,10 @@
 
 原身份目录 secrets/uav-001 包含登记证书、私钥及 identity.json 指纹，不直接覆盖。新工具仅在 runtime/tls-negative/uav-001 生成另一套 CA 签发的匹配 client.pem/client.key；ca.pem 复制原受信 CA，保持 UAV 验证 Broker 的能力。没有修改 Broker CA、ACL、节点登记或正常证书。测试 CA 私钥不保存。
 
-需要此测试时，生成或幂等检查临时测试文件：
+需要此测试时，从 Chang-An 仓库根目录执行以下命令，生成或幂等检查临时测试文件。
 
 ```powershell
-cd D:\changan\changan-mesh-system
+Set-Location '.\changan-mesh-system'
 uv run --locked python tools/tls_negative_identity.py --node-id uav-001
 ```
 
@@ -29,7 +29,7 @@ lab.py 仍校验并复用正常登记身份，只在 CMake 嵌入阶段切换测
 
 预期客户端收到服务端证书及 Certificate Request；随后无法完成客户端认证，Broker 出现证书/认证错误，连接关闭或 TLS 告警，没有成功 MQTT 登录及 ready。具体客户端证书是否发送、告警名称取决于证书选择和 TLS 实现，不将某个固定告警文本作为唯一条件。对照证据包括 Broker 日志、证书Issuer、公钥/签名及成功/失败流量。
 
-2026-11-25改用[ESP-NOW逐层父节点认证](逐层父节点认证.md)。更新整条链路后，TLS失败的UAV可以保持AP广播和自身认证重试，但无法从主机取得父节点资格，也不能为Micro的新挑战提供有效授权。重启Micro进行全新关联测试，应保持未关联或选择其他有效父节点；已连接节点的旧租约最多20秒后失效，加上复核/无线处理延迟。不再以AP消失、整机退网或锁定到重启作为预期。尚未进行该新机制的无线实物验收。
+2026-11-25改用[ESP-NOW逐层父节点认证](逐层父节点认证.md)。更新整条链路后，TLS失败的UAV可以保持AP广播和自身认证重试，但无法从主机取得父节点资格，也不能为Micro的新挑战提供有效授权。重启Micro进行全新关联测试，应保持未关联或选择其他有效父节点；已连接节点的旧租约最多90秒后失效，加上复核/无线处理延迟。不再以AP消失、整机退网或锁定到重启作为预期。尚未进行该新机制的无线实物验收。
 
 ## 恢复正常身份
 

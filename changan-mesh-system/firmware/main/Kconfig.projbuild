@@ -30,6 +30,10 @@ menu "Changan UGV root mesh"
         config APP_ROLE_MICRO_UAV
             bool "Micro UAV: level 4 leaf executor"
     endchoice
+    config APP_BLE_STATUS
+        bool "Read-only local BLE status"
+        depends on (APP_ROLE_UAV || APP_ROLE_MICRO_UAV) && BT_NIMBLE_ENABLED && BT_NIMBLE_GATT_SERVER
+        default n
     config APP_TOPOLOGY_CHAIN
         bool
         default y
@@ -60,9 +64,6 @@ menu "Changan UGV root mesh"
         int "Mesh Wi-Fi channel"
         range 1 11
         default 6
-    config APP_SOFTAP_PREFIX
-        string "SoftAP SSID prefix"
-        default "changan"
     config APP_SOFTAP_SUBNET
         int "Reserved SoftAP subnet (set per device by lab.py)"
         default 0

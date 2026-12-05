@@ -184,7 +184,7 @@ API int reset_probe(crypto_fn fn,int desired_level) {
  for(int i=0;i<nqueues;i++){free(queues[i]->data);free(queues[i]);}nqueues=0;
  inbox=requests=0;lock=0;memset(candidates,0,sizeof(candidates));memset(forwards,0,sizeof(forwards));
  memset(local_node,0,32);memset(local_root,0,32);memset(own_nonce,0,16);
- own_asked=own_sent=own_until=0;online=false;radio_count=0;radio_window=0;
+ own_asked=own_next=own_until=0;online=false;radio_count=0;radio_window=0;
  connected=selection_count=0;selection_ready=false;last_selection=0;
  crypto=fn;level=desired_level;clock_ms=1000;return parent_auth_init();
 }
@@ -295,7 +295,7 @@ class FirmwareParentAuth(unittest.TestCase):
         key=key or self.parent
         body=REQUEST.pack(b'PAR1',1,field('uav-001'),field('ugv-root'),b'B'*16,
                           ap or self.ap,nonce or self.nonce,child or self.child)
-        unsigned=body+sign(key,body)+public_bytes(key.public_key())+bytes([level,20])+b'\0'*4
+        unsigned=body+sign(key,body)+public_bytes(key.public_key())+bytes([level,90])+b'\0'*4
         return unsigned+sign(self.authority,unsigned)
 
     def deliver(self,grant,order=(0,1)):
@@ -321,10 +321,21 @@ class FirmwareParentAuth(unittest.TestCase):
                 self.deliver(self.grant(**changes));self.assertFalse(self.lib.allowed_probe(self.ap))
 
     def test_cache_expires_and_old_response_cannot_refresh_it(self):
-        grant=self.grant();self.deliver(grant);self.assertTrue(self.lib.allowed_probe(self.ap))
-        self.lib.time_probe(21000)
+        grant=self.grant()
+        self.lib.time_probe(5999)
+        self.deliver(grant)
+        self.assertTrue(self.lib.allowed_probe(self.ap))
+        self.lib.time_probe(90999)
+        self.assertTrue(self.lib.allowed_probe(self.ap))
+        self.lib.time_probe(91000)
         self.assertFalse(self.lib.allowed_probe(self.ap))
         self.deliver(grant);self.assertFalse(self.lib.allowed_probe(self.ap))
+
+    def test_proof_at_five_second_response_deadline_is_rejected(self):
+        grant=self.grant()
+        self.lib.time_probe(6000)
+        self.deliver(grant)
+        self.assertFalse(self.lib.allowed_probe(self.ap))
 
     def test_disconnect_requires_new_challenge_even_with_old_lease_remaining(self):
         grant=self.grant();self.deliver(grant);self.assertTrue(self.lib.allowed_probe(self.ap))
@@ -404,7 +415,7 @@ class FirmwareParentAuth(unittest.TestCase):
         raw=request.raw
         device=ec.derive_private_key(1<<248,ec.SECP256R1())
         verify(public_bytes(device.public_key()),raw[-64:],raw[:-64])
-        unsigned=raw+public_bytes(device.public_key())+bytes([1,20])+b'\0'*4
+        unsigned=raw+public_bytes(device.public_key())+bytes([1,90])+b'\0'*4
         grant=unsigned+sign(self.authority,unsigned)
         self.lib.grant_probe(grant);self.assertTrue(self.lib.relay_probe())
         self.lib.online_probe(0);self.assertFalse(self.lib.relay_probe())

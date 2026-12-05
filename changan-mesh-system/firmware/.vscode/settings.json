@@ -10,5 +10,5 @@
   "files.encoding": "utf8",
   "idf.currentSetup": "D:\\esp\\v6.1\\esp-idf",
   "idf.flashType": "UART",
-  "idf.port": "COM4"
+  "idf.port": "COM9"
 }

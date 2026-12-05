@@ -6,7 +6,7 @@ CONFIG_MESH_LITE_ID=77
 CONFIG_JOIN_MESH_IGNORE_ROUTER_STATUS=y
 CONFIG_LWIP_IP_FORWARD=y
 CONFIG_LWIP_IPV4_NAPT=y
-CONFIG_BRIDGE_SOFTAP_SSID_END_WITH_THE_MAC=y
+CONFIG_BRIDGE_SOFTAP_SSID_END_WITH_THE_MAC=n
 CONFIG_FREERTOS_HZ=1000
 # Mesh-Lite uses FreeRTOS timer callbacks; leave room for recovery/formatting paths.
 # The upstream no_router example raises this above IDF's 2048-byte default too.

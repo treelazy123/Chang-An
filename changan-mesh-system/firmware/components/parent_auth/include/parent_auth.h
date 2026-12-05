@@ -9,7 +9,8 @@
 #define PA_REQUEST_SIZE 177
 #define PA_GRANT_BODY 248
 #define PA_GRANT_SIZE 312
-#define PA_LEASE_MS 20000
+#define PA_LEASE_MS 90000
+#define PA_RENEW_MS 20000
 #define PA_RESPONSE_MS 5000
 
 typedef struct __attribute__((packed)) {
@@ -29,6 +30,8 @@ esp_err_t parent_auth_init(void);
 /* expected_id: "" selects any authorized role peer, a node ID pins identity,
  * NULL preserves the previous selection constraint for periodic revalidation. */
 bool parent_auth_candidate(const uint8_t mac[6],const char *expected_id);
+/* On success, writes the verified node ID including its terminating NUL. */
+bool parent_auth_candidate_identity(const uint8_t mac[6],const char *expected_id,char verified_id[33]);
 /* MQTT acceptance/subscription or negotiated root USB session, not a ready flag. */
 void parent_auth_online(bool online);
 /* Register before Mesh's Wi-Fi handlers: reconnects require a fresh challenge. */

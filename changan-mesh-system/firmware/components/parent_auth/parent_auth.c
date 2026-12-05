@@ -20,6 +20,7 @@
 #define FRAGMENT (PA_GRANT_SIZE/2)
 #define FRAGMENT_SIZE (4+16+1+FRAGMENT)
 #define PA_TYPE ESPNOW_DATA_TYPE_RESERVE
+#define PA_RETRY_BACKOFF_MS 500
 enum { DISCOVER=1, RADIO, GRANT };
 typedef struct {
     uint8_t kind, src[6], dst[6];
@@ -30,7 +31,7 @@ typedef struct {
 typedef struct {
     bool used;
     uint8_t mac[6], nonce[16], parts, node[32], required[32];
-    int64_t asked, sent, until, fragments_at, last_seen;
+    int64_t asked, sent, next_challenge, until, fragments_at, last_seen;
     uint8_t assembly[PA_GRANT_SIZE];
 } candidate_t;
 typedef struct {
@@ -47,7 +48,7 @@ static candidate_t candidates[SLOTS];
 static forward_t forwards[SLOTS];
 static uint8_t local_boot[16], local_ap[6], local_sta[6], own_nonce[16], own_public[65];
 static uint8_t local_node[32], local_root[32];
-static int64_t own_asked, own_until, own_sent, last_disconnect, radio_window;
+static int64_t own_asked, own_until, own_next, last_disconnect, radio_window;
 static unsigned radio_count;
 static bool online;
 static bool selection_ready;
@@ -79,7 +80,7 @@ static bool crypto_sign(pa_request_t *request)
 }
 static bool grant_valid(const pa_grant_t *grant)
 {
-    return !memcmp(grant->request.magic,"PAR1",4) && grant->request.purpose<=1 && grant->ttl==20 &&
+    return !memcmp(grant->request.magic,"PAR1",4) && grant->request.purpose<=1 && grant->ttl==PA_LEASE_MS/1000 &&
         !memcmp(grant->request.root,local_root,32) &&
         crypto_verify(authority_pub,grant,PA_GRANT_BODY,grant->signature) &&
         crypto_verify(grant->public_key,&grant->request,PA_REQUEST_BODY,grant->request.signature);
@@ -141,7 +142,7 @@ void parent_auth_online(bool connected)
     if(!lock) { return; }
     xSemaphoreTake(lock,portMAX_DELAY);
     if(online!=connected) {
-        online=connected;own_until=0;own_sent=0;own_asked=0;
+        online=connected;own_until=0;own_next=0;own_asked=0;
         memset(own_nonce,0,sizeof(own_nonce));memset(forwards,0,sizeof(forwards));
         /* A new transport session must not consume a previous session's work. */
         xQueueReset(requests);
@@ -159,6 +160,7 @@ void parent_auth_disconnected(void)
     xSemaphoreTake(lock,portMAX_DELAY);
     for(int i=0;i<SLOTS;i++) {
         candidates[i].until=0;candidates[i].asked=0;candidates[i].sent=0;candidates[i].parts=0;
+        candidates[i].next_challenge=0;
         memset(candidates[i].nonce,0,16);
     }
     xSemaphoreGive(lock);
@@ -169,7 +171,7 @@ bool parent_auth_accept_grant(const void *data,size_t size)
     event_t event={.kind=GRANT,.size=PA_GRANT_SIZE};memcpy(event.data,data,size);
     return xQueueSend(inbox,&event,0)==pdTRUE;
 }
-bool parent_auth_candidate(const uint8_t mac[6],const char *expected_id)
+bool parent_auth_candidate_identity(const uint8_t mac[6],const char *expected_id,char verified_id[33])
 {
     if(!lock || !mac || node_role_is_root()) { return false; }
     if(expected_id && strlen(expected_id)>32) { return false; }
@@ -181,6 +183,10 @@ bool parent_auth_candidate(const uint8_t mac[6],const char *expected_id)
             c->last_seen=now;
             if(expected_id) { memset(c->required,0,32);memcpy(c->required,expected_id,strlen(expected_id)); }
             allowed=c->until>now && (!c->required[0] || !memcmp(c->required,c->node,32));
+            if(allowed && verified_id) {
+                memcpy(verified_id,c->node,32);
+                verified_id[32]='\0';
+            }
             break;
         }
     }
@@ -191,6 +197,10 @@ bool parent_auth_candidate(const uint8_t mac[6],const char *expected_id)
         (void)xQueueSend(inbox,&event,0);
     }
     return allowed;
+}
+bool parent_auth_candidate(const uint8_t mac[6],const char *expected_id)
+{
+    return parent_auth_candidate_identity(mac,expected_id,NULL);
 }
 static void discover(const uint8_t mac[6],const uint8_t required[32])
 {
@@ -221,6 +231,8 @@ static void handle_grant(const pa_grant_t *grant)
         if(own_asked && now-own_asked<PA_RESPONSE_MS && !memcmp(request->nonce,own_nonce,16) &&
            !memcmp(request->child,local_sta,6)) {
             bool first=own_until<=now;own_until=own_asked+PA_LEASE_MS;
+            own_next=own_asked+PA_RENEW_MS;
+            own_asked=0;
             xSemaphoreGive(lock);
             if(first) { ESP_LOGI(TAG,"PARENT_AUTHORIZED node=%s lease_ms=%d",node_role_id(),PA_LEASE_MS); }
             return;
@@ -316,6 +328,8 @@ static void handle_radio(const event_t *event)
         bool first=candidate->until<=now;
         memcpy(candidate->node,grant.request.node,32);
         candidate->until=asked+PA_LEASE_MS;
+        candidate->next_challenge=asked+PA_RENEW_MS;
+        candidate->asked=0;
         if(first) { selection_ready=true; }
         if(first) { ESP_LOGI(TAG,"PARENT_VERIFIED node=%s parent=%.32s level=%u",
                             node_role_id(),(const char*)grant.request.node,(unsigned)grant.level); }
@@ -341,8 +355,9 @@ static void worker(void *arg)
         }
         int64_t now=now_ms();bool renew=false;
         xSemaphoreTake(lock,portMAX_DELAY);
-        if(online && !node_role_is_leaf() && (!own_sent || now-own_sent>=5000)) {
-            esp_fill_random(own_nonce,16);own_asked=now;own_sent=now;renew=true;
+        if(online && !node_role_is_leaf() && now>=own_next) {
+            esp_fill_random(own_nonce,16);own_asked=now;renew=true;
+            own_next=now+PA_RESPONSE_MS+PA_RETRY_BACKOFF_MS;
         }
         xSemaphoreGive(lock);
         if(renew) { (void)request_grant(0,own_nonce,local_sta); }
@@ -352,10 +367,11 @@ static void worker(void *arg)
             candidate_t *c=&candidates[i];
             if(c->used && now-c->last_seen>30000) { c->used=false;c->until=0; }
             if(c->used) {
-                if(!c->asked || now-c->asked>=5000) {
+                if(now>=c->next_challenge) {
                     esp_fill_random(c->nonce,16);c->asked=now;c->sent=0;c->parts=0;
+                    c->next_challenge=now+PA_RESPONSE_MS+PA_RETRY_BACKOFF_MS;
                 }
-                if(!c->sent || now-c->sent>=500) {
+                if(c->asked && now-c->asked<PA_RESPONSE_MS && (!c->sent || now-c->sent>=500)) {
                     uint8_t jitter;esp_fill_random(&jitter,1);
                     c->sent=now+jitter%100;send=true;memcpy(mac,c->mac,6);
                     memcpy(challenge,"PAC1",4);memcpy(challenge+4,c->nonce,16);

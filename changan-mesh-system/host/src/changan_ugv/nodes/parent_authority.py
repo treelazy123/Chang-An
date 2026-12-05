@@ -19,7 +19,7 @@ from changan_ugv.nodes.inventory import authorized, root_of, valid_id
 REQUEST = struct.Struct('!4sB32s32s16s6s16s6s')
 REQUEST_SIZE = REQUEST.size + 64  # 177
 GRANT_SIZE = REQUEST_SIZE + 65 + 1 + 1 + 4 + 64  # 312
-TTL = 20
+TTL = 90
 LEVELS = {'ugv_root': 1, 'ugv': 2, 'uav': 3, 'micro_uav': 4}
 
 

@@ -117,7 +117,7 @@ API int value_probe(int field) {
  case 2:return captured.channel_bitmap!=0 || captured.coex_background_scan;
  case 3:return real_scans;case 4:return real_connects;case 5:return selections;
  case 6:return disconnects;case 7:return commits;case 8:return captured.bssid!=0;
- case 9:return deauth_calls;default:return 0;}
+ case 9:return deauth_calls;case 10:return captured.scan_time.active.min;default:return 0;}
 }
 '''
 
@@ -138,18 +138,23 @@ class MeshAccess(unittest.TestCase):
         (folder/'sdkconfig.h').write_text('#define CONFIG_APP_MESH_CHANNEL 6\n')
         production=(ROOT/'firmware/components/mesh_access/mesh_access.c').as_posix()
         (folder/'probe.c').write_text(f'#include "{production}"\n'+SHIM)
-        library=folder/('probe.dll' if os.name=='nt' else 'probe.so')
         command=[cc,'-shared','-I',str(folder),'-I',str(ROOT/'firmware/components/mesh_access/include')]
         if os.name!='nt':command.append('-fPIC')
-        result=subprocess.run(command+[str(folder/'probe.c'),'-o',str(library)],capture_output=True,text=True,timeout=90)
-        if result.returncode:raise RuntimeError(result.stderr)
-        cls.lib=ctypes.CDLL(str(library));cls.addClassCleanup(cls.unload)
+        suffix='.dll' if os.name=='nt' else '.so'
+        for name, flags in (('lib', []), ('ble_lib', ['-DCONFIG_APP_BLE_STATUS=1'])):
+            library=folder/(name+suffix)
+            result=subprocess.run(command+flags+[str(folder/'probe.c'),'-o',str(library)],
+                                  capture_output=True,text=True,timeout=90)
+            if result.returncode:raise RuntimeError(result.stderr)
+            loaded=ctypes.CDLL(str(library))
+            setattr(cls,name,loaded)
+            cls.addClassCleanup(cls.unload,loaded)
 
     @classmethod
-    def unload(cls):
+    def unload(cls, library):
         import _ctypes
-        if os.name=='nt':_ctypes.FreeLibrary(cls.lib._handle)
-        else:_ctypes.dlclose(cls.lib._handle)
+        if os.name=='nt':_ctypes.FreeLibrary(library._handle)
+        else:_ctypes.dlclose(library._handle)
 
     def setUp(self):self.lib.reset_probe(0,0)
 
@@ -160,6 +165,15 @@ class MeshAccess(unittest.TestCase):
             self.assertEqual(60,self.lib.value_probe(1))
             self.assertEqual(0,self.lib.value_probe(2))
             self.lib.event_probe(1)
+
+    def test_ble_uses_default_active_dwell_for_preferred_and_full_scans(self):
+        self.ble_lib.reset_probe(0, 0)
+        for channel in (6, 6, 6, 0):
+            self.assertEqual(0, self.ble_lib.scan_probe(0, 0))
+            self.assertEqual(channel, self.ble_lib.value_probe(0))
+            self.assertEqual(0, self.ble_lib.value_probe(1))
+            self.assertEqual(0, self.ble_lib.value_probe(10))
+            self.ble_lib.event_probe(1)
 
     def test_scan_and_association_are_serialized_and_failures_release_state(self):
         self.assertEqual(0,self.lib.scan_probe(0,0))

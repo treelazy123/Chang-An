@@ -83,6 +83,7 @@ def main():
     parser.add_argument('--inventory',type=Path,help='Explicit topology inventory; existing credentials are only validated')
     parser.add_argument('--tls-test-untrusted-client',action='store_true',help='UAV-only negative TLS test; separate credentials and build directory')
     parser.add_argument('--node-id',help='Unique device identity; isolates build and certificate per board')
+    parser.add_argument('--ble-status', action='store_true', help='Enable the local BLE status service for this UAV or Micro UAV')
     parser.add_argument('--ugv-id',help='UGV service identity (defaults to inventory association)')
     parser.add_argument('--transport', default='mqtt_serial', choices=('mqtt_serial',))
     parser.add_argument('--target', default='esp32c6', choices=('esp32c6', 'esp32s31'),
@@ -96,6 +97,8 @@ def main():
     parser.add_argument('action', nargs='?', default='build',
                         choices=('build', 'menuconfig', 'flash', 'monitor', 'reconfigure'))
     args = parser.parse_args()
+    if args.ble_status and args.role not in ('uav', 'micro_uav'):
+        parser.error('--ble-status requires --role uav or --role micro_uav')
     if args.reset_config and args.action=='monitor':parser.error('--reset-config is not valid for monitor')
     if args.tls_test_untrusted_client and (args.transport!='mqtt_serial' or args.role!='uav' or not args.node_id):
         parser.error('--tls-test-untrusted-client requires --transport mqtt_serial --role uav --node-id ID')
@@ -138,8 +141,12 @@ def main():
     negative_identity = project_root / 'runtime/tls-negative' / node_id
     if args.tls_test_untrusted_client:
         build_dir = project_root / 'build/mqtt_serial/tls-negative' / node_id / (args.role+'-'+args.topology)
+    if args.ble_status:
+        build_dir = build_dir.with_name(build_dir.name + '-ble-status')
     sdkconfig_path = build_dir / 'sdkconfig'
     expected=expected_config(args.role,node_id,ugv_id,ap_subnet)
+    if args.ble_status:
+        expected.update(CONFIG_APP_BLE_STATUS='y', CONFIG_ESP_COEX_SW_COEXIST_ENABLE='y')
     cached=read_config(sdkconfig_path)
     mismatches=config_mismatches(sdkconfig_path,expected) if sdkconfig_path.is_file() else []
     if sdkconfig_path.is_file():
@@ -167,6 +174,8 @@ def main():
     local_defaults = firmware_root / 'sdkconfig.local.defaults'
     if local_defaults.is_file():
         defaults.append(local_defaults)
+    if args.ble_status:
+        defaults.append(firmware_root / 'configs/profiles/ble_status.defaults')
     instance_defaults = None
     if args.node_id or args.ugv_id:
         instance_defaults = project_root / 'secrets' / node_id / 'build' / (args.transport+'-'+args.topology+'.defaults')

@@ -1,0 +1,3 @@
+config SWITCH_TEST_COEXIST
+    bool "Keep SoftAP online after the BLE client connects"
+    default n

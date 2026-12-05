@@ -83,6 +83,14 @@ esp_err_t __wrap_esp_wifi_scan_start(const wifi_scan_config_t *config,bool block
         safe.scan_type=WIFI_SCAN_TYPE_ACTIVE;
         safe.scan_time.active.min=40;safe.scan_time.active.max=60;
     }
+#if CONFIG_APP_BLE_STATUS
+    /* The coexistence driver expects its default active dwell times. Clear
+     * both the Mesh-Lite caller's timings and our offline scan overrides. */
+    if(safe.scan_type==WIFI_SCAN_TYPE_ACTIVE) {
+        safe.scan_time.active.min=0;
+        safe.scan_time.active.max=0;
+    }
+#endif
     safe.home_chan_dwell_time=30;
     scanning=true;scan_started=now_ms();
     portEXIT_CRITICAL(&lock);
