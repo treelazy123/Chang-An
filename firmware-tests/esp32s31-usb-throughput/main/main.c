@@ -104,14 +104,14 @@ static void usb_event(uint8_t bus, uint8_t event)
     }
 }
 
-static bool transfer(bool to_pc, uint32_t size, TickType_t timeout)
+static bool transfer(bool to_jetson, uint32_t size, TickType_t timeout)
 {
     xTaskNotifyStateClear(NULL);
     if (!configured) {
         return false;
     }
-    int result = to_pc ? usbd_ep_start_write(0, CDC_IN_EP, transfer_buffer, size)
-                       : usbd_ep_start_read(0, CDC_OUT_EP, transfer_buffer, size);
+    int result = to_jetson ? usbd_ep_start_write(0, CDC_IN_EP, transfer_buffer, size)
+                           : usbd_ep_start_read(0, CDC_OUT_EP, transfer_buffer, size);
     if (result < 0) {
         return false;
     }
@@ -163,7 +163,7 @@ static void run_test(void)
     memcpy(transfer_buffer + 8, &elapsed_us, sizeof(elapsed_us));
     if (transfer(true, 12, timeout)) {
         ESP_LOGI(TAG, "%s: %" PRIu32 "/%" PRIu32 " bytes in %" PRIu32 " us",
-                 download ? "S31 to PC" : "PC to S31", verified, total, elapsed_us);
+                 download ? "S31 to Jetson" : "Jetson to S31", verified, total, elapsed_us);
     }
 }
 

@@ -1,4 +1,4 @@
-"""Measure the standalone S31 CDC-ACM test over its USB-OTG COM port."""
+"""Measure USB-OTG CDC-ACM throughput between the S31 and Jetson."""
 
 import argparse
 import os
@@ -10,6 +10,8 @@ import serial
 
 BLOCK_SIZE = 16 * 1024
 MIB = 1024 * 1024
+DEFAULT_SECONDS = 30
+SAMPLE_MIB = 64
 DOWNLOAD_BATCH = 512 * 1024
 DOWNLOAD_ATTEMPTS = 3
 REQUEST = struct.Struct("<4sI")
@@ -85,32 +87,66 @@ def measure_upload(port, size, pattern):
     start_transfer(port, b"UP01", size)
     for _ in range(size // BLOCK_SIZE):
         write_exact(port, pattern)
-    return verify_result(read_exact(port, RESULT.size), size)
+    return verify_result(read_exact(port, RESULT.size), size), 0
 
 
-def measure(port, direction, size, pattern):
+def measure(port, direction, size, pattern, duration):
     if direction == "download":
         port.timeout = 1
-        seconds, retries = measure_download(port, size, pattern)
-        label = "S31 -> PC"
+        transfer = measure_download
+        label = "S31 -> Jetson"
     else:
         port.timeout = 8
-        seconds = measure_upload(port, size, pattern)
-        retries = 0
-        label = "PC -> S31"
-    print(f"{label}: {size / MIB:.0f} MiB verified in {seconds:.3f} s, "
-          f"{size / MIB / seconds:.2f} MiB/s ({size * 8 / seconds / 1e6:.2f} Mb/s)"
-          + (f", {retries} batch retries" if retries else ""))
+        transfer = measure_upload
+        label = "Jetson -> S31"
+
+    total = retries = 0
+    slowest = float("inf")
+    fastest = 0.0
+    started = sample_started = time.perf_counter()
+    while True:
+        transfer_seconds, batch_retries = transfer(port, size, pattern)
+        total += size
+        retries += batch_retries
+        if not duration:
+            seconds = transfer_seconds
+            break
+
+        sample_finished = time.perf_counter()
+        sample_rate = size / MIB / (sample_finished - sample_started)
+        slowest = min(slowest, sample_rate)
+        fastest = max(fastest, sample_rate)
+        sample_started = sample_finished
+        seconds = sample_finished - started
+        if seconds >= duration:
+            break
+
+    summary = (f"{label}: {total / MIB:.0f} MiB verified in {seconds:.3f} s, "
+               f"{total / MIB / seconds:.2f} MiB/s ({total * 8 / seconds / 1e6:.2f} Mb/s)")
+    if duration:
+        summary += (f", {total // size} samples of {size // MIB} MiB, "
+                    f"sample range {slowest:.2f}-{fastest:.2f} MiB/s")
+    if retries:
+        summary += f", {retries} batch retries"
+    print(summary)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", required=True, help="USB-OTG CDC serial port, e.g. COM15")
-    parser.add_argument("--mib", type=int, choices=range(1, 129), default=64, metavar="1-128")
+    parser.add_argument("--port", required=True, help="Jetson USB-OTG CDC serial port, e.g. /dev/ttyACM0")
+    test_length = parser.add_mutually_exclusive_group()
+    test_length.add_argument("--seconds", type=int, default=DEFAULT_SECONDS,
+                             help=f"minimum seconds per direction (default: {DEFAULT_SECONDS})")
+    test_length.add_argument("--mib", type=int, choices=range(1, 129), metavar="1-128",
+                             help="fixed MiB per direction for a quick test")
     parser.add_argument("--direction", choices=("both", "download", "upload"), default="both")
     args = parser.parse_args()
+    if args.seconds <= 0:
+        parser.error("--seconds must be greater than zero")
 
     pattern = make_pattern()
+    sample_size = (args.mib if args.mib is not None else SAMPLE_MIB) * MIB
+    duration = args.seconds if args.mib is None else 0
     directions = ("download", "upload") if args.direction == "both" else (args.direction,)
     try:
         with serial.Serial(args.port, timeout=8, write_timeout=8) as port:
@@ -118,7 +154,7 @@ def main():
                 # Keep the USB serial driver's receive queue ahead of the device's burst rate.
                 port.set_buffer_size(rx_size=MIB, tx_size=4 * BLOCK_SIZE)
             for direction in directions:
-                measure(port, direction, args.mib * MIB, pattern)
+                measure(port, direction, sample_size, pattern, duration)
     except (serial.SerialException, ValueError) as error:
         parser.exit(1, f"USB throughput test failed: {error}\n"
                     "Check the test firmware and its USB-OTG port; reset the board before retrying.\n")
