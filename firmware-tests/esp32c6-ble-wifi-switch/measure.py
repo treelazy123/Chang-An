@@ -150,6 +150,16 @@ async def measure(args, emit=print, previous_boot=None):
         longest_ms = max(gap_ms, largest_ble_gap * 1000)
         emit(f"wifi_ready_ms={ready_ms:.1f} app_gap_ms={gap_ms:.1f} "
              f"longest_gap_ms={longest_ms:.1f} skipped_sample_slots={skipped}")
+        if args.mode == "coexist" and getattr(args, "release_ble", False):
+            log("PC_BLE_RELEASE_REQUEST")
+            try:
+                await client.write_gatt_char(CONTROL, b"D", response=True)
+                await asyncio.wait_for(disconnected.wait(), timeout=5)
+            except TimeoutError as error:
+                raise RuntimeError("Wi-Fi transfer succeeded, Windows did not confirm BLE disconnect in 5 s") from error
+            except (BleakError, OSError) as error:
+                raise RuntimeError(f"Wi-Fi transfer succeeded, BLE cleanup failed: {error}") from error
+            log("PC_BLE_DISCONNECTED")
         return {
             "boot": boot, "ble_address": device.address,
             "wifi_ready_ms": round(ready_ms, 3), "app_gap_ms": round(gap_ms, 3),

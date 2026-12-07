@@ -40,7 +40,7 @@ uv run --offline --script measure.py coexist
 `switch` 下 C6 仍会在 BLE 连接时暂时关热点，脚本读完断开后 C6 会恢复热点和广播。
 电脑端依次打印 `PC_BLE_FOUND`、`PC_BLE_CONNECT_AND_DISCOVER`、`PC_GATT_STATUS_READ` 和 `PC_BLE_STATUS`。
 
-BLE 状态与 `http://192.168.4.1/status` 使用同一组字段。`boot` 用来核对两条链路是否来自当前这次启动。`seq` 每 250 ms 递增一次，`phase` 由脚本检查是否运行了对应模式。控制特征只接受单字节 `W`，并且只在 `switch` 模式确认热点已关闭后接受写入。
+BLE 状态与 `http://192.168.4.1/status` 使用同一组字段。`boot` 用来核对两条链路是否来自当前这次启动。`seq` 每 250 ms 递增一次，`phase` 由脚本检查是否运行了对应模式。控制特征在 `switch` 模式确认热点已关闭后接受 `W`，在 `coexist` 模式接受 `D` 来主动结束 BLE 链路。
 
 ## 记录结果
 
@@ -58,6 +58,7 @@ BLE 状态与 `http://192.168.4.1/status` 使用同一组字段。`boot` 用来�
 uv run --offline --script batch.py --port COMx --interface WLAN
 ```
 
-脚本默认每种模式做 50 次。用 `--count 2` 可先试跑两轮。附近有多块同名板时加 `--ble-address` 指定测试板的蓝牙地址。
+脚本默认每种模式做 50 次。排查共存模式时，可用 `--mode coexist --count 10` 只测该模式。附近有多块同名板时加 `--ble-address` 指定测试板的蓝牙地址。
+共存批测需要重编共存固件以支持 `D`。电脑在首条有效 Wi-Fi 响应后发出断开命令，并等待 Windows 和 C6 串口各自确认断开，再留 1 秒给 Windows 释放会话。上述清理时间位于测量区间之外。断开未确认会记录对应错误。
 每次运行在 `results/` 下新建目录。每轮保存 C6 串口和电脑日志，`trials.csv` 保留全部结果及失败原因，`summary.json` 汇总各模式的成功数、失败数和成功样本的最小值、中位数、P95、最大值。发生单轮失败时继续测下一轮。
 测试结束后，测试板保留共存固件。确认测试结果后，电脑可手动切回原网络。

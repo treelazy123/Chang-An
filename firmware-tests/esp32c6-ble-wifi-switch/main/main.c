@@ -30,7 +30,7 @@
 #define SWITCH_TIMEOUT_MS 35000
 
 enum phase { WAIT_BLE, BLE_ONLY, SWITCH_REQUESTED, WAIT_WIFI, WIFI_ACTIVE, COEXIST };
-enum event_type { BLE_CONNECTED, BLE_DISCONNECTED, SWITCH_NOW };
+enum event_type { BLE_CONNECTED, BLE_DISCONNECTED, SWITCH_NOW, RELEASE_BLE };
 struct event {
     enum event_type type;
     uint16_t handle;
@@ -81,9 +81,15 @@ static int access_status(uint16_t handle, uint16_t attribute, struct ble_gatt_ac
 static int request_switch(uint16_t handle, uint16_t attribute, struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
     uint8_t value;
-    if (OS_MBUF_PKTLEN(ctxt->om) != 1 || os_mbuf_copydata(ctxt->om, 0, 1, &value) != 0 ||
-        value != 'W') {
+    if (OS_MBUF_PKTLEN(ctxt->om) != 1 || os_mbuf_copydata(ctxt->om, 0, 1, &value) != 0) {
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    }
+    if (value == 'D' && atomic_load(&phase) == COEXIST) {
+        struct event event = { .type = RELEASE_BLE, .handle = handle };
+        return xQueueSend(events, &event, 0) == pdPASS ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    if (value != 'W') {
+        return BLE_ATT_ERR_UNLIKELY;
     }
     int ready = BLE_ONLY;
     if (!atomic_compare_exchange_strong(&phase, &ready, SWITCH_REQUESTED)) {
@@ -283,14 +289,17 @@ void app_main(void)
                         start_wifi();
                     }
                 }
-            } else if (event.type == SWITCH_NOW && current == SWITCH_REQUESTED) {
-                mark("SWITCH_REQUEST_ACCEPTED");
+            } else if ((event.type == SWITCH_NOW && current == SWITCH_REQUESTED) ||
+                       (event.type == RELEASE_BLE && current == COEXIST)) {
+                mark(event.type == SWITCH_NOW ? "SWITCH_REQUEST_ACCEPTED" : "BLE_RELEASE_REQUEST_ACCEPTED");
                 // Let NimBLE return the ATT write response before terminating the link.
                 vTaskDelay(pdMS_TO_TICKS(350));
                 int rc = ble_gap_terminate(event.handle, BLE_ERR_REM_USER_CONN_TERM);
                 if (rc != 0 && rc != BLE_HS_ENOTCONN) {
                     ESP_LOGE(TAG, "BLE terminate error %d", rc);
-                    atomic_store(&phase, BLE_ONLY);
+                    if (event.type == SWITCH_NOW) {
+                        atomic_store(&phase, BLE_ONLY);
+                    }
                 }
             } else if (event.type == BLE_DISCONNECTED) {
                 mark("BLE_DISCONNECTED");
