@@ -1,4 +1,8 @@
-set(req app_protocol parent_policy parent_auth service_discovery node_role esp_netif esp_timer lwip freertos log mqtt mbedtls nvs_flash task_agent image_upload tunnel_io)
+# REQUIRES must stay static: IDF 6.1 resolves the component graph before
+# sdkconfig is loaded, so a role-gated entry is silently dropped and its include
+# path never reaches the compiler. Role gating happens in the sources and in
+# image_upload/CMakeLists.txt instead.
+set(req app_protocol parent_policy parent_auth service_discovery node_role esp_netif esp_timer lwip freertos log mqtt mbedtls nvs_flash task_agent tunnel_io image_upload)
 if(NOT IDF_TARGET STREQUAL "esp32s31")
     list(APPEND req esp_driver_usb_serial_jtag)
 endif()

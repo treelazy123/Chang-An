@@ -8,4 +8,5 @@
 **/build/
 **/.env
 **/.env.local
-tips.txt
+FLASH.md
+.vscode

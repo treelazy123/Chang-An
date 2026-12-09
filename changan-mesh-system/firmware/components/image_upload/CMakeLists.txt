@@ -1,12 +1,13 @@
-# Embeds firmware/figs/*.jpg into non-root (leaf-capable) firmware and generates a
+# Embeds firmware/figs/*.jpg into the L4 micro_uav leaf only and generates a
 # manifest so C code can enumerate them without hardcoding symbol names.
+# L2 ugv and L3 uav are pure IP forwarders and keep no image queue.
 set(figs_dir "${MESH_SYSTEM_ROOT}/firmware/figs")
 set(embedded)
 set(asset_externs "")
 set(asset_assignments "")
 set(asset_count 0)
 
-if(CONFIG_APP_ROLE_MICRO_UAV OR CONFIG_APP_ROLE_UGV)
+if(CONFIG_APP_ROLE_MICRO_UAV)
     file(GLOB fig_files LIST_DIRECTORIES false "${figs_dir}/*.jpg" "${figs_dir}/*.jpeg" "${figs_dir}/*.png")
     list(LENGTH fig_files asset_count)
     foreach(f IN LISTS fig_files)
@@ -44,6 +45,8 @@ if(embedded)
         REQUIRES freertos
         EMBED_FILES ${embedded})
 else()
-    idf_component_register(SRCS "image_upload.c" INCLUDE_DIRS "include" "${CMAKE_CURRENT_BINARY_DIR}"
+    # Not the micro_uav leaf: register the include path only, so L2/L3 images
+    # carry no queue implementation at all.
+    idf_component_register(INCLUDE_DIRS "include" "${CMAKE_CURRENT_BINARY_DIR}"
         REQUIRES freertos)
 endif()

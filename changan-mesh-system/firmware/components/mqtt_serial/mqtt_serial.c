@@ -26,7 +26,9 @@
 #include "node_role.h"
 #include "app_protocol.h"
 #include "task_agent.h"
+#if CONFIG_APP_ROLE_MICRO_UAV
 #include "image_upload.h"
+#endif
 #include "mbedtls/base64.h"
 extern const char ca[] asm("_binary_ca_pem_start");
 extern const char cert[] asm("_binary_client_pem_start");
@@ -70,7 +72,21 @@ static int publish(const char *suffix,const cJSON *body,int qos,bool retain) {
     return publish_limited(suffix,body,qos,retain,APP_JSON_MAX);
 }
 
-/* ---------------- Image upload (leaf -> root -> host) ----------------
+/* Outbox budget is selected per deployment by CONFIG_APP_ROOT_USB_HS: every
+ * queued chunk is a ~15 KiB allocation pinned until PUBACK. The C6 leaf can
+ * keep only ~2 in flight before TLS and the next chunk fail to allocate; with
+ * an S31 root, which drains over the 16 KiB USB tunnel, 4 fit. The root side's
+ * target split lives in serial_tunnel.c: 16 KiB frames on S31, 1 KiB on C6. */
+#if CONFIG_APP_ROOT_USB_HS
+#define IMAGE_OUTBOX_LIMIT 65536
+#else
+#define IMAGE_OUTBOX_LIMIT 32768
+#endif
+
+#if CONFIG_APP_ROLE_MICRO_UAV
+/* ---------------- Image upload (L4 leaf -> root -> host) ----------------
+ * Only the micro_uav leaf caches images locally. The L2 ugv and L3 uav are IP
+ * forwarders: they carry leaf TCP flows without any image queue or code.
  * Frames queued by a producer (video capture, or the embedded self-test assets)
  * are streamed up the existing node->broker MQTT/TLS session in base64 JSON
  * chunks; the tree routing is the mesh IP path, no relay code.
@@ -83,16 +99,6 @@ static int publish(const char *suffix,const cJSON *body,int qos,bool retain) {
 /* Base64 of IMAGE_CHUNK plus the JSON envelope; larger than APP_JSON_MAX, which is
  * sized for command traffic. */
 #define IMAGE_JSON_MAX 16384
-/* Outbox budget is selected per deployment by CONFIG_APP_ROOT_USB_HS: every
- * queued chunk is a ~15 KiB allocation pinned until PUBACK. The C6 leaf can
- * keep only ~2 in flight before TLS and the next chunk fail to allocate; with
- * an S31 root, which drains over the 16 KiB USB tunnel, 4 fit. The root side's
- * target split lives in serial_tunnel.c: 16 KiB frames on S31, 1 KiB on C6. */
-#if CONFIG_APP_ROOT_USB_HS
-#define IMAGE_OUTBOX_LIMIT 65536
-#else
-#define IMAGE_OUTBOX_LIMIT 32768
-#endif
 /* The encoded envelope plus the base64 body of one chunk. */
 static char image_json[IMAGE_JSON_MAX+1];
 static size_t base64_encode(const uint8_t *src,size_t slen,char *dst);
@@ -197,6 +203,7 @@ static void image_upload_tick(void) {
         image_chunk_idx++;
     }
 }
+#endif /* CONFIG_APP_ROLE_MICRO_UAV */
 static void mqtt_event(void *ctx,esp_event_base_t base,int32_t id,void *data) {
     (void)ctx;(void)base;esp_mqtt_event_handle_t e=data;
     if(id==MQTT_EVENT_CONNECTED) {
@@ -424,7 +431,7 @@ static void mqtt_task(void *arg) {
         esp_mqtt_client_register_event(client,ESP_EVENT_ANY_ID,mqtt_event,NULL);
         esp_err_t err=esp_mqtt_client_start(client);
         int64_t started=esp_timer_get_time()/1000,last_status=0;bool announced=false,first_status=true;
-#if CONFIG_APP_IMAGE_SELFTEST_PERIOD_S > 0
+#if CONFIG_APP_ROLE_MICRO_UAV && CONFIG_APP_IMAGE_SELFTEST_PERIOD_S > 0
         int64_t last_prime=0;
 #endif
         while(err==ESP_OK && !(xEventGroupGetBits(state)&LOST)) {
@@ -449,6 +456,7 @@ static void mqtt_task(void *arg) {
             }
             task_agent_tick(active);
             if(!announced && active) { announce_ready();announced=true; }
+#if CONFIG_APP_ROLE_MICRO_UAV
             if(active && !images_primed) {
                 images_primed=true;image_upload_prime();
 #if CONFIG_APP_IMAGE_SELFTEST_PERIOD_S > 0
@@ -462,12 +470,15 @@ static void mqtt_task(void *arg) {
                 last_prime=esp_timer_get_time()/1000;
             }
 #endif
+#endif
             if(announced && active && capabilities_dirty) { announce_capabilities(false,NULL); }
             if(!announced && esp_timer_get_time()/1000-started>45000) { break; }
             if(active) {
                 command_t packet;
                 if(xQueueReceive(commands,&packet,0)==pdTRUE) { reply_command(&packet); }
+#if CONFIG_APP_ROLE_MICRO_UAV
                 image_upload_tick();
+#endif
                 cap_measure_tick(boot,esp_timer_get_time(),cap_result_emit);
                 if(first_status || esp_timer_get_time()/1000-last_status>=CONFIG_APP_STATUS_PERIOD_MS) {
                     cJSON *msg=app_message_new("telemetry");if(msg) {
@@ -485,7 +496,11 @@ static void mqtt_task(void *arg) {
             }
             /* Retry a backpressured chunk or pick up the next queued frame
              * shortly; idle polls stay slow so the task does not wake needlessly. */
+#if CONFIG_APP_ROLE_MICRO_UAV
             vTaskDelay((image_current||image_upload_queued())?pdMS_TO_TICKS(5):pdMS_TO_TICKS(50));
+#else
+            vTaskDelay(pdMS_TO_TICKS(50));
+#endif
         }
         task_agent_tick(false);
         parent_auth_online(false);
@@ -499,7 +514,9 @@ static void mqtt_task(void *arg) {
 esp_err_t mqtt_serial_start(void) {
     if(CONFIG_APP_TLS_BOOTSTRAP_UNIX<1700000000) { ESP_LOGE(TAG,"Provision trusted lab UTC and certificates first");return ESP_ERR_INVALID_STATE; }
     state=xEventGroupCreate();commands=xQueueCreate(4,sizeof(command_t));
+#if CONFIG_APP_ROLE_MICRO_UAV
     image_upload_init();
+#endif
     if(!state || !commands) { return ESP_ERR_NO_MEM; }
     esp_err_t err=service_discovery_start();if(err!=ESP_OK) { return err; }
     return xTaskCreate(mqtt_task,"mesh_mqtt_app",6144,NULL,3,NULL)==pdPASS?ESP_OK:ESP_ERR_NO_MEM;

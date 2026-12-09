@@ -91,7 +91,8 @@ menu "Changan UGV root mesh"
         default 0
         range 0 3600
         help
-            Leaf builds that embed firmware/figs assets re-enqueue all of them
-            every N seconds to exercise the upload path continuously. Zero
-            keeps the one-shot seed on first MQTT readiness.
+            The micro_uav leaf embeds firmware/figs assets and re-enqueues all
+            of them every N seconds to exercise the upload path continuously.
+            Zero keeps the one-shot seed on first MQTT readiness. Other roles
+            compile no image code at all.
 endmenu

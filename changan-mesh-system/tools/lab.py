@@ -87,7 +87,7 @@ def main():
     parser.add_argument('--ugv-id',help='UGV service identity (defaults to inventory association)')
     parser.add_argument('--transport', default='mqtt_serial', choices=('mqtt_serial',))
     parser.add_argument('--target', default='esp32c6', choices=('esp32c6', 'esp32s31'),
-                        help='esp32s31 builds the high-speed root gateway only')
+                        help='esp32s31 builds the high-speed root gateway or the L2 ugv relay')
     parser.add_argument('--topology', default='chain', choices=('chain',))
     parser.add_argument('--root-usb-hs',action='store_true',
                         help='Non-root build against the ESP32-S31 root: allow four image chunks in flight (64 KiB outbox); leave off for a C6 root')
@@ -106,8 +106,8 @@ def main():
         parser.error('Provide --port with the COM port of the intended board.')
     if args.transport=='mqtt_serial' and not args.node_id and not args.dry_run:
         parser.error('MQTT device operations require --node-id. Specify the unique physical-board identity; defaults are not safe for multiple boards.')
-    if args.target=='esp32s31' and args.role!='ugv_root':
-        parser.error('--target esp32s31 builds the root gateway role only.')
+    if args.target=='esp32s31' and args.role not in ('ugv_root','ugv'):
+        parser.error('--target esp32s31 builds the root gateway or L2 ugv role only.')
     if args.root_usb_hs and args.role=='ugv_root':
         parser.error('--root-usb-hs is for non-root builds; select the S31 gateway with --target esp32s31.')
     if args.transport == 'mqtt_serial' and args.topology != 'chain':
