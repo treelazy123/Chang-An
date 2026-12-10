@@ -65,6 +65,28 @@ journalctl -u changan-ugv -f
 journalctl -u changan-bridge -f
 ```
 
+### 一键启动（WSL/Linux 本机当 Jetson）
+
+在 WSL 或原生 Linux 上把本机当作根节点主机时，脚本按固定顺序拉起
+Mosquitto(:8883) → UGV Service(:8080) → USB 桥接，Ctrl+C 逆序停止：
+
+```bash
+tools/START-JETSON.sh                    # 自动探测 S31 根 OTG 口并启动
+tools/START-JETSON.sh --list-ports       # 只列出检测到的 S31 根 OTG 口
+tools/START-JETSON.sh --port <BYID>      # 手动指定根 OTG 数据口
+tools/START-JETSON.sh --no-regen         # 跳过 Broker 配置与 ACL 重生成
+tools/START-JETSON.sh --http-host <IP>   # 覆盖 Service 绑定地址（默认 127.0.0.1）
+```
+
+- 每次启动重新生成 Broker 配置与 ACL（`max_packet_size 16384`、image 主题）；
+  8883 或 8080 已被占用时直接退出，避免重复后台。
+- S31 根 OTG 数据口按 `/dev/serial/by-id/usb-Espressif_Chang-An_UGV_Root_*-if00`
+  自动探测；WSL 下找不到时自动执行 `usbipd.exe attach`，设备未共享会提示先以管理员
+  权限运行 `usbipd.exe bind --busid <ID>`。
+- 前置条件：已安装 `mosquitto`，`.venv` 内已有 `ugv-service` 与 `ugv-serial-bridge`
+  （`uv sync --locked`），且 `secrets/ca.pem` 存在。
+- 日志：`runtime/ugv-root/mosquitto.log`、`service.log`、`bridge.log`。
+
 ### 前台运行（未安装服务时）
 
 ```bash
@@ -86,6 +108,17 @@ DISPLAY=:0 LD_PRELOAD="/usr/lib/x86_64-linux-gnu/libtk8.6.so /usr/lib/x86_64-lin
 - WSL 必须带 `DISPLAY` 和 `LD_PRELOAD`，否则中文显示为方块；原生 Linux 可省略。
 - 窗口打开后点击“连接”。
 - 不要填 `127.0.0.1`，那是笔记本本机，不是 Jetson 后台。
+
+### 一键启动（WSL/Linux）
+
+```bash
+tools/START-TERMINAL.sh                                      # 连接 http://127.0.0.1:8080
+tools/START-TERMINAL.sh --base-url http://<JETSON_IP>:8080   # 指定后台地址
+tools/START-TERMINAL.sh --base-url http://<JETSON_IP>:8080 --command list
+```
+
+脚本先 `uv sync --locked`；WSL 下自动补 `DISPLAY=:0` 和 tk 库 `LD_PRELOAD`，
+不加 `--command` 时打开 GUI。真机部署时把 `--base-url` 指向 Jetson。
 
 命令行方式：
 
