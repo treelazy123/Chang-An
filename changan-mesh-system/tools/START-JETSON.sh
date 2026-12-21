@@ -2,7 +2,7 @@
 # 一键启动根节点后台三件套（本地当作 Jetson）：
 #   Mosquitto(:8883) -> UGV Service(:8080) -> USB 串口桥接(S31 根 OTG 口)
 # 顺序固定 Broker -> Service -> Bridge；Ctrl+C 逆序收掉三个进程。
-# 每次自动重生成 broker 配置与 ACL，保证 max_packet_size 16384 与 image 主题。
+# 每次自动重生成 broker 配置与 ACL，保证 max_packet_size 24576 与 image 主题。
 # S31 根 OTG 数据口走 by-id 自动探测；找不到时自动 usbipd attach（与 FLASH 脚本一致）。
 #
 # 用法:

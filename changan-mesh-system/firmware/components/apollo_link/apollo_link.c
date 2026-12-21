@@ -62,7 +62,7 @@ static uint32_t u32_le(const uint8_t *p) {
 }
 static uint32_t frame_sequence(const uint8_t *frame) { return u32_le(frame + 2); }
 
-static bool frame_is_diag(const uint8_t *frame) {
+bool apollo_link_frame_is_diag(const uint8_t *frame) {
     uint32_t magic = u32_le(frame + APOLLO_DPT_HEADER_BYTES);
     if (magic == 0x53544154U || magic == 0x44494147U) return true;
     /* Startup stage probes (0x5A/0x5D/0xEE) carry no payload magic; still
@@ -286,7 +286,7 @@ static void rx_task(void *arg) {
             if (s_sink) {
                 s_sink(s_sink_ctx, s_frame[id], APOLLO_DPT_FRAME_BYTES, seq);
             }
-            bool compact = frame_is_diag(s_frame[id]);
+            bool compact = apollo_link_frame_is_diag(s_frame[id]);
             if (!compact) {
                 s_last_real_frame_ms = now;
                 s_have_real_frame = true;
@@ -323,10 +323,11 @@ esp_err_t apollo_link_start(apollo_link_sink_fn sink, void *ctx) {
 
     /* The default VFS console writes one character at a time through the tiny
      * USB-Serial/JTAG TX FIFO (~10 KB/s). Install the interrupt-driven driver
-     * with a large TX ring buffer so full base64 frame dumps can keep up. */
+     * with a TX ring buffer large enough for batched base64 dump lines without
+     * reserving an extra 8 KiB of scarce internal heap on the C6 leaf. */
     usb_serial_jtag_driver_config_t usb_cfg = {
         .rx_buffer_size = 512,
-        .tx_buffer_size = 16384,
+        .tx_buffer_size = 8192,
     };
     esp_err_t usb_err = usb_serial_jtag_driver_install(&usb_cfg);
     if (usb_err != ESP_OK && usb_err != ESP_ERR_INVALID_STATE) {

@@ -78,7 +78,7 @@ tools/START-JETSON.sh --no-regen         # 跳过 Broker 配置与 ACL 重生成
 tools/START-JETSON.sh --http-host <IP>   # 覆盖 Service 绑定地址（默认 127.0.0.1）
 ```
 
-- 每次启动重新生成 Broker 配置与 ACL（`max_packet_size 16384`、image 主题）；
+- 每次启动重新生成 Broker 配置与 ACL（`max_packet_size 24576`、image 主题）；
   8883 或 8080 已被占用时直接退出，避免重复后台。
 - S31 根 OTG 数据口按 `/dev/serial/by-id/usb-Espressif_Chang-An_UGV_Root_*-if00`
   自动探测；WSL 下找不到时自动执行 `usbipd.exe attach`，设备未共享会提示先以管理员

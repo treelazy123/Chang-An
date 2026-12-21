@@ -77,6 +77,15 @@ class StreamLifecycle(unittest.TestCase):
             time.sleep(.001)
         server,_=self.listener.accept();server.settimeout(2);self.addCleanup(server.close)
         return server
+    def tick_until(self, predicate, timeout=0.5):
+        deadline=time.monotonic()+timeout
+        while time.monotonic()<deadline:
+            self.engine.tick()
+            if predicate(): return
+            time.sleep(.001)
+        self.fail('condition not reached before timeout')
+    def last_kind(self):
+        return Decoder().feed(self.output[-1])[0].kind if self.output else None
     def test_ready_usb_session_without_tcp_channels_never_calls_select(self):
         from unittest.mock import patch
         with patch('serial_tcp_bridge.select.select', side_effect=OSError(10022, 'empty Winsock select')) as select_mock:
@@ -91,12 +100,13 @@ class StreamLifecycle(unittest.TestCase):
         self.engine.tick();self.assertEqual(b'abc',server.recv(3))
         self.assertEqual(ACK,Decoder().feed(self.output[-1])[0].kind)
         server.sendall(b'x'*1200)
-        self.engine.tick();count=len(self.output)
+        self.tick_until(lambda:self.last_kind()==DATA)
+        count=len(self.output)
         self.engine.tick();self.assertEqual(count,len(self.output))
         first=Decoder().feed(self.output[-1])[0];self.assertEqual(DATA,first.kind)
         self.assertEqual(LEGACY_CHUNK,len(first.data))
-        self.engine.receive(Frame(ACK,0,12,1,first.seq));self.engine.tick()
-        self.assertGreater(len(self.output),count)
+        self.engine.receive(Frame(ACK,0,12,1,first.seq))
+        self.tick_until(lambda:len(self.output)>count)
 
     def test_each_epoch_negotiates_large_data_without_changing_parent_auth_bits(self):
         self.engine.on_parent_auth=lambda request: b''
@@ -116,9 +126,11 @@ class StreamLifecycle(unittest.TestCase):
         self.assertEqual((READY,READY_DATA_HS|2,CHUNK_HS),(ready.kind,ready.seq,self.engine.data_limit))
     def test_socket_eof_waits_for_last_data_ack(self):
         server=self.connect();self.output.clear();server.sendall(b'last record');server.shutdown(socket.SHUT_WR)
-        self.engine.tick();last=Decoder().feed(self.output[-1])[0]
+        self.tick_until(lambda:self.last_kind()==DATA)
+        last=Decoder().feed(self.output[-1])[0]
         self.assertEqual(DATA,last.kind);self.engine.tick();self.assertIn(0,self.engine.channels)
-        self.engine.receive(Frame(ACK,0,12,1,last.seq));self.engine.tick()
+        self.engine.receive(Frame(ACK,0,12,1,last.seq))
+        self.tick_until(lambda:self.last_kind()==CLOSE)
         self.assertNotIn(0,self.engine.channels)
         self.assertEqual(CLOSE,Decoder().feed(self.output[-1])[0].kind)
     def test_eighth_host_channel_is_supported_and_ninth_is_rejected(self):
@@ -134,7 +146,8 @@ class StreamLifecycle(unittest.TestCase):
         self.assertNotIn(0,self.engine.channels)
         self.now+=6;self.engine.tick();self.assertEqual(0,self.engine.epoch)
     def test_missing_ack_closes_bounded_stream(self):
-        server=self.connect();server.sendall(b'test');self.engine.tick()
+        server=self.connect();server.sendall(b'test')
+        self.tick_until(lambda:self.last_kind()==DATA)
         self.now+=16;self.engine.last_seen=self.now;self.engine.tick()
         self.assertNotIn(0,self.engine.channels)
 

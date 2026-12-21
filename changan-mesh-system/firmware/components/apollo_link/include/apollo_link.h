@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include "esp_err.h"
 
 /* DPT format 3 wire layout (little-endian), as encoded by the Apollo STM32N6
@@ -28,13 +29,18 @@
 #define APOLLO_GPIO_MOSI          7
 #define APOLLO_GPIO_CS            4
 
-/* DMA frame buffers kept in flight; each holds the wire length plus one guard word. */
-#define APOLLO_FRAME_COUNT        3
+/* DMA frame buffers kept in flight; two are enough for the 2-3 fps Apollo
+ * stream (each frame is re-armed within a few ms of completion). */
+#define APOLLO_FRAME_COUNT        2
 #define APOLLO_RX_BUFFER_BYTES    (APOLLO_DPT_SPI_BYTES + 4U)
 
 /* Sink called on every validated frame. `frame` points at APOLLO_DPT_FRAME_BYTES
  * (header + payload + CRC) and stays valid only for the duration of the call. */
 typedef void (*apollo_link_sink_fn)(void *ctx, const uint8_t *frame, size_t len, uint32_t sequence);
+
+/* True for status/diagnostic DPT frames (status/DIAG magic or startup probes).
+ * Callers that upload only depth images use this to skip them. */
+bool apollo_link_frame_is_diag(const uint8_t *frame);
 
 /* Start the SPI slave receiver. Spawns a dedicated task, so call from a task
  * context once. On failure the caller's image path should stay disabled. */

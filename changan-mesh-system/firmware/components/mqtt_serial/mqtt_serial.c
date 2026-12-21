@@ -21,6 +21,7 @@
 #include "esp_random.h"
 #include "esp_netif.h"
 #include "esp_mesh_lite.h"
+#include "esp_heap_caps.h"
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
 #include "node_role.h"
@@ -94,14 +95,13 @@ static int publish(const char *suffix,const cJSON *body,int qos,bool retain) {
  * are streamed up the existing node->broker MQTT/TLS session in base64 JSON
  * chunks; the tree routing is the mesh IP path, no relay code.
  */
-/* Chunk size trades round trips for memory: the broker rejects packets above
- * 16 KiB, so 11 KiB of payload (14.7 KiB once base64 encoded, plus the envelope
- * and topic) is the ceiling. The bound is the broker's, so S31 and C6 use the
- * same value. */
-#define IMAGE_CHUNK 11264
-/* Base64 of IMAGE_CHUNK plus the JSON envelope; larger than APP_JSON_MAX, which is
- * sized for command traffic. */
-#define IMAGE_JSON_MAX 16384
+/* 8 KiB raw per chunk keeps the encoded JSON (~11.2 KiB with a ~250 B envelope)
+ * within a 12 KiB MQTT outbound buffer. The C6 leaf has only ~24 KiB heap left
+ * after TLS/Mesh; a 16 KiB chunk needs a 22 KiB JSON buffer plus a 22 KiB
+ * outbox copy and cannot be allocated alongside the Apollo frame and DMA
+ * buffers. An Apollo depth frame is therefore two chunks instead of one. */
+#define IMAGE_CHUNK 8192
+#define IMAGE_JSON_MAX 12288
 /* The encoded envelope plus the base64 body of one chunk. */
 static char image_json[IMAGE_JSON_MAX+1];
 static size_t base64_encode(const uint8_t *src,size_t slen,char *dst);
@@ -142,7 +142,11 @@ static int image_publish_chunk(const image_frame_t *img,size_t off,size_t n,
     image_json[o]='\0';
     char topic[128];
     snprintf(topic,sizeof(topic),"mesh/v1/nodes/%s/image",node_role_id());
-    return esp_mqtt_client_publish(client,topic,image_json,(int)o,1,false);
+    /* QoS 0: TLS/TCP already retransmits lost segments and preserves order; a
+     * QoS 1 outbox entry would copy the whole chunk (~11 KiB) in heap, which the
+     * leaf cannot spare while a 15 KiB Apollo frame is in flight. If the session
+     * drops mid-frame the host discards the incomplete image. */
+    return esp_mqtt_client_publish(client,topic,image_json,(int)o,0,false);
 }
 
 static size_t base64_encode(const uint8_t *src,size_t slen,char *dst) {
@@ -166,6 +170,10 @@ static size_t base64_encode(const uint8_t *src,size_t slen,char *dst) {
 
 static image_frame_t *image_current;   /* frame being streamed; NULL when idle */
 static size_t image_chunk_idx;
+static volatile uint32_t image_frames_done;
+static volatile uint32_t image_diag_skipped;
+static volatile uint32_t image_offline_skipped;
+static volatile bool image_upload_enabled;
 #if !CONFIG_APP_APOLLO_CAMERA
 static bool images_primed;
 #endif
@@ -175,20 +183,32 @@ static int64_t image_start_ms;
 
 #if CONFIG_APP_APOLLO_CAMERA
 /* Apollo STM32N6 depth frames arrive over SPI and are enqueued directly on the
- * image upload path, replacing the embedded self-test source. */
+ * image upload path, replacing the embedded self-test source. Status/diagnostic
+ * frames are still dumped over USB by apollo_link; skip them here so they do
+ * not consume a third of the upload budget or overwrite depth files on disk. */
 static void apollo_image_sink(void *ctx, const uint8_t *frame, size_t len, uint32_t sequence) {
     (void)ctx;
+    if (apollo_link_frame_is_diag(frame)) {
+        __atomic_add_fetch(&image_diag_skipped, 1U, __ATOMIC_RELAXED);
+        return;
+    }
+    /* Frames arriving before the MQTT session is active would fill the queue
+     * (~15 KB each) while TLS setup still needs contiguous internal RAM. */
+    if (!image_upload_enabled) {
+        __atomic_add_fetch(&image_offline_skipped, 1U, __ATOMIC_RELAXED);
+        return;
+    }
     char id[33];
     snprintf(id, sizeof(id), "depth-%06lu.dpt", (unsigned long)sequence);
     if (!image_upload_enqueue(id, frame, len)) {
-        ESP_LOGW(TAG, "apollo frame %lu dropped (queue full/allocation)", (unsigned long)sequence);
+        ESP_LOGW(TAG, "apollo frame %lu dropped (allocation)", (unsigned long)sequence);
     }
 }
 #endif
 
 /* Stream the oldest queued frame one burst per loop; the synchronous write inside
- * publish_limited blocks once the peer window is full, so the transport sets the
- * pace. QoS 1 keeps each chunk in the outbox until the broker acknowledges it. */
+ * esp_mqtt_client_publish blocks once the peer window is full, so the transport
+ * sets the pace. Image chunks use QoS 0 (no outbox copy in heap). */
 #define IMAGE_BURST 8
 
 static void image_upload_tick(void) {
@@ -213,6 +233,7 @@ static void image_upload_tick(void) {
             ESP_LOGI(TAG,"IMG_DONE id=%s bytes=%u chunks=%u stream_ms=%lld",
                      img->id,(unsigned)img->len,(unsigned)n_chunks,
                      (long long)(esp_timer_get_time()/1000-image_start_ms));
+            __atomic_add_fetch(&image_frames_done, 1U, __ATOMIC_RELAXED);
             image_upload_release(image_current);
             image_current=NULL;
             image_chunk_idx=0;
@@ -437,14 +458,23 @@ static void mqtt_task(void *arg) {
             .session.protocol_ver=MQTT_PROTOCOL_V_3_1_1,.session.keepalive=15,
             .session.last_will={.topic=presence,.msg=will,.qos=1,.retain=true},
             .network.disable_auto_reconnect=true,.network.timeout_ms=15000,
-            /* Keep a few chunks queued ahead of PUBACK; IMAGE_OUTBOX_LIMIT
-             * selects the per-target budget described above. */
-            .task.stack_size=8192,.buffer.size=1024,.buffer.out_size=16384,.outbox.limit=IMAGE_OUTBOX_LIMIT,
+            /* Image chunks use QoS 0 and an 11 KiB packet; IMAGE_OUTBOX_LIMIT
+             * bounds the small QoS 1 control messages queued ahead of PUBACK. */
+            .task.stack_size=8192,.buffer.size=1024,.buffer.out_size=12288,.outbox.limit=IMAGE_OUTBOX_LIMIT,
         };
         xEventGroupClearBits(state,CONNECTED|SUBSCRIBED|CLOCKED|TASK_READY|LOST);xQueueReset(commands);
+        /* The vendored client returns a non-NULL handle with config==NULL if
+         * its outbound buffer allocation fails, then crashes in
+         * esp_mqtt_client_register_event. Wait for contiguous heap first. */
+        size_t largest=heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT);
+        if(largest<24576U) {
+            ESP_LOGW(TAG,"heap largest=%u below MQTT init floor; retrying",(unsigned)largest);
+            vTaskDelay(pdMS_TO_TICKS(1000));continue;
+        }
         client=esp_mqtt_client_init(&config);
         if(!client) { vTaskDelay(pdMS_TO_TICKS(2000));continue; }
-        ESP_LOGI(TAG,"CONNECT node=%s target=%s identity=%s",node_role_id(),uri,CONFIG_APP_MQTT_SERVER_NAME);
+        ESP_LOGI(TAG,"CONNECT node=%s target=%s identity=%s heap_free=%u heap_largest=%u",node_role_id(),uri,
+                 CONFIG_APP_MQTT_SERVER_NAME,(unsigned)heap_caps_get_free_size(MALLOC_CAP_DEFAULT),(unsigned)largest);
         access_phase("MQTT_CONNECT_START");
         esp_mqtt_client_register_event(client,ESP_EVENT_ANY_ID,mqtt_event,NULL);
         esp_err_t err=esp_mqtt_client_start(client);
@@ -457,6 +487,9 @@ static void mqtt_task(void *arg) {
             if(!endpoint(&current) || current!=address) { break; }
             EventBits_t bits=xEventGroupGetBits(state);
             bool active=(bits&(CONNECTED|SUBSCRIBED|CLOCKED|TASK_READY))==(CONNECTED|SUBSCRIBED|CLOCKED|TASK_READY);
+#if CONFIG_APP_ROLE_MICRO_UAV
+            image_upload_enabled=active;
+#endif
             parent_auth_online(active);
             if(active) {
                 pa_request_t request;
@@ -510,6 +543,17 @@ static void mqtt_task(void *arg) {
                         }
                         cJSON_Delete(msg);
                     }
+#if CONFIG_APP_ROLE_MICRO_UAV
+                    ESP_LOGI(TAG,"IMG_STAT done=%lu queued=%u drop_oldest=%lu alloc_fail=%lu diag_skip=%lu offline_skip=%lu heap_free=%u heap_largest=%u",
+                             (unsigned long)__atomic_load_n(&image_frames_done,__ATOMIC_RELAXED),
+                             (unsigned)image_upload_queued(),
+                             (unsigned long)image_upload_dropped_oldest(),
+                             (unsigned long)image_upload_alloc_failures(),
+                             (unsigned long)__atomic_load_n(&image_diag_skipped,__ATOMIC_RELAXED),
+                             (unsigned long)__atomic_load_n(&image_offline_skipped,__ATOMIC_RELAXED),
+                             (unsigned)heap_caps_get_free_size(MALLOC_CAP_DEFAULT),
+                             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
+#endif
                 }
             }
             /* Retry a backpressured chunk or pick up the next queued frame
@@ -523,6 +567,13 @@ static void mqtt_task(void *arg) {
         task_agent_tick(false);
         parent_auth_online(false);
         cap_measure_clear();
+#if CONFIG_APP_ROLE_MICRO_UAV
+        image_upload_enabled=false;
+        if(image_current) {
+            image_upload_release(image_current);image_current=NULL;image_chunk_idx=0;
+        }
+        image_upload_clear();
+#endif
         esp_mqtt_client_stop(client);esp_mqtt_client_destroy(client);client=NULL;
         xEventGroupClearBits(state,CONNECTED|SUBSCRIBED|CLOCKED|TASK_READY);
         xQueueReset(commands);

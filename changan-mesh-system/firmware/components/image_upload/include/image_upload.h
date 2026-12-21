@@ -42,4 +42,13 @@ void image_upload_prime(void);
 image_frame_t *image_upload_pop(void);
 void image_upload_release(image_frame_t *frame);
 
+/* Drop and release all queued frames (used before reconnecting MQTT so stale
+ * frames do not hold heap during TLS setup). */
+void image_upload_clear(void);
+
 size_t image_upload_queued(void);
+
+/* Counters since boot: frames dropped because the full queue evicted the oldest
+ * one, and enqueue attempts that failed to allocate the frame copy. */
+size_t image_upload_dropped_oldest(void);
+size_t image_upload_alloc_failures(void);

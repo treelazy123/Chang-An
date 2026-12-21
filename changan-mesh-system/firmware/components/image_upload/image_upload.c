@@ -5,10 +5,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define IMAGE_QUEUE_LEN 5
+/* One queued frame plus the one being streamed is the most the C6 can hold:
+ * two 14918 B depth frames cost ~30 KB of heap while MQTT/TLS already leaves
+ * only ~48 KB free after the buffer reductions. */
+#define IMAGE_QUEUE_LEN 1
 
 static QueueHandle_t queue;
 static size_t asset_cursor;
+static volatile uint32_t drops_oldest;
+static volatile uint32_t alloc_failures;
 
 void image_upload_init(void) {
     if (queue == NULL) {
@@ -47,6 +52,7 @@ static bool frame_push(image_frame_t *frame) {
             return false;
         }
         image_upload_release(old);
+        __atomic_add_fetch(&drops_oldest, 1U, __ATOMIC_RELAXED);
     }
     return true;
 }
@@ -55,8 +61,20 @@ bool image_upload_enqueue(const char *id, const uint8_t *data, size_t len) {
     if (queue == NULL || id == NULL || data == NULL || len == 0 || len > IMAGE_FRAME_MAX) {
         return false;
     }
+    /* Make room before copying so a saturated queue never holds an extra
+     * frame-sized allocation alongside the new frame. */
+    if (uxQueueMessagesWaiting(queue) >= IMAGE_QUEUE_LEN) {
+        image_frame_t *old = NULL;
+        if (xQueueReceive(queue, &old, 0) == pdTRUE) {
+            image_upload_release(old);
+            __atomic_add_fetch(&drops_oldest, 1U, __ATOMIC_RELAXED);
+        }
+    }
     image_frame_t *frame = frame_alloc(id, data, len);
-    if (!frame) { return false; }
+    if (!frame) {
+        __atomic_add_fetch(&alloc_failures, 1U, __ATOMIC_RELAXED);
+        return false;
+    }
     return frame_push(frame);
 }
 
@@ -86,6 +104,14 @@ image_frame_t *image_upload_pop(void) {
     return frame;
 }
 
+void image_upload_clear(void) {
+    if (queue == NULL) { return; }
+    image_frame_t *frame = NULL;
+    while (xQueueReceive(queue, &frame, 0) == pdTRUE) {
+        image_upload_release(frame);
+    }
+}
+
 void image_upload_release(image_frame_t *frame) {
     if (frame == NULL) { return; }
     if (frame->owned) { free(frame->data); }
@@ -94,4 +120,12 @@ void image_upload_release(image_frame_t *frame) {
 
 size_t image_upload_queued(void) {
     return queue == NULL ? 0 : (size_t)uxQueueMessagesWaiting(queue);
+}
+
+size_t image_upload_dropped_oldest(void) {
+    return (size_t)__atomic_load_n(&drops_oldest, __ATOMIC_RELAXED);
+}
+
+size_t image_upload_alloc_failures(void) {
+    return (size_t)__atomic_load_n(&alloc_failures, __ATOMIC_RELAXED);
 }

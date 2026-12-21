@@ -4,16 +4,19 @@
 CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 
 # Leaf tuning, harmless on the C6 root:
-# - The send buffer matches the root gateway's 64 KiB receive window: an image
-#   burst otherwise stalls on the leaf's own in-flight cap between PUBACKs.
-# - One image message is ~15 KiB. The 4 KiB default outbound TLS content length
-#   splits every publish into four records, each paying its own MAC, IV and
-#   socket-write overhead; 16 KiB keeps one publish in one record.
+# - The send buffer matches the root gateway's 64 KiB receive window so an
+#   image burst is not stalled by the leaf's own TCP send buffer.
+# - One image message is ~11.2 KiB (8 KiB raw chunk). 8 KiB TLS content
+#   buffers still split each publish into just two records while saving 16 KiB
+#   of persistent mbedTLS heap compared with the 16 KiB setting. Inbound MQTT
+#   commands/status payloads are <=1 KiB, so the default 16 KiB inbound buffer
+#   is unnecessary.
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=65535
-CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=16384
+CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN=8192
+CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN=8192
 
 # Re-prime the embedded self-test images only after the whole set has drained.
 # The 3 embedded frames take ~10 s at the measured ~600 KiB/s; a faster period
-# re-seeds the 5-deep queue before it drains and one image permanently dominates
+# re-seeds the 1-deep queue before it drains and one image permanently dominates
 # the head (video-style drop-oldest), so the leaf only ever re-sends one figure.
 CONFIG_APP_IMAGE_SELFTEST_PERIOD_S=15
