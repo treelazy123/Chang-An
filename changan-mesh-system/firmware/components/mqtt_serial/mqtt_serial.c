@@ -28,6 +28,9 @@
 #include "task_agent.h"
 #if CONFIG_APP_ROLE_MICRO_UAV
 #include "image_upload.h"
+#if CONFIG_APP_APOLLO_CAMERA
+#include "apollo_link.h"
+#endif
 #endif
 #include "mbedtls/base64.h"
 extern const char ca[] asm("_binary_ca_pem_start");
@@ -163,10 +166,25 @@ static size_t base64_encode(const uint8_t *src,size_t slen,char *dst) {
 
 static image_frame_t *image_current;   /* frame being streamed; NULL when idle */
 static size_t image_chunk_idx;
+#if !CONFIG_APP_APOLLO_CAMERA
 static bool images_primed;
+#endif
 
 /* Start of the frame currently streaming, for the IMG_DONE duration. */
 static int64_t image_start_ms;
+
+#if CONFIG_APP_APOLLO_CAMERA
+/* Apollo STM32N6 depth frames arrive over SPI and are enqueued directly on the
+ * image upload path, replacing the embedded self-test source. */
+static void apollo_image_sink(void *ctx, const uint8_t *frame, size_t len, uint32_t sequence) {
+    (void)ctx;
+    char id[33];
+    snprintf(id, sizeof(id), "depth-%06lu.dpt", (unsigned long)sequence);
+    if (!image_upload_enqueue(id, frame, len)) {
+        ESP_LOGW(TAG, "apollo frame %lu dropped (queue full/allocation)", (unsigned long)sequence);
+    }
+}
+#endif
 
 /* Stream the oldest queued frame one burst per loop; the synchronous write inside
  * publish_limited blocks once the peer window is full, so the transport sets the
@@ -431,7 +449,7 @@ static void mqtt_task(void *arg) {
         esp_mqtt_client_register_event(client,ESP_EVENT_ANY_ID,mqtt_event,NULL);
         esp_err_t err=esp_mqtt_client_start(client);
         int64_t started=esp_timer_get_time()/1000,last_status=0;bool announced=false,first_status=true;
-#if CONFIG_APP_ROLE_MICRO_UAV && CONFIG_APP_IMAGE_SELFTEST_PERIOD_S > 0
+#if CONFIG_APP_ROLE_MICRO_UAV && !CONFIG_APP_APOLLO_CAMERA && CONFIG_APP_IMAGE_SELFTEST_PERIOD_S > 0
         int64_t last_prime=0;
 #endif
         while(err==ESP_OK && !(xEventGroupGetBits(state)&LOST)) {
@@ -456,7 +474,7 @@ static void mqtt_task(void *arg) {
             }
             task_agent_tick(active);
             if(!announced && active) { announce_ready();announced=true; }
-#if CONFIG_APP_ROLE_MICRO_UAV
+#if CONFIG_APP_ROLE_MICRO_UAV && !CONFIG_APP_APOLLO_CAMERA
             if(active && !images_primed) {
                 images_primed=true;image_upload_prime();
 #if CONFIG_APP_IMAGE_SELFTEST_PERIOD_S > 0
@@ -516,6 +534,11 @@ esp_err_t mqtt_serial_start(void) {
     state=xEventGroupCreate();commands=xQueueCreate(4,sizeof(command_t));
 #if CONFIG_APP_ROLE_MICRO_UAV
     image_upload_init();
+#if CONFIG_APP_APOLLO_CAMERA
+    if (apollo_link_start(apollo_image_sink, NULL) != ESP_OK) {
+        ESP_LOGE(TAG, "apollo_link_start failed; image upload disabled");
+    }
+#endif
 #endif
     if(!state || !commands) { return ESP_ERR_NO_MEM; }
     esp_err_t err=service_discovery_start();if(err!=ESP_OK) { return err; }

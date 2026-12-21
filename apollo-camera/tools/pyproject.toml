@@ -1,0 +1,12 @@
+[project]
+name = "nor-flash-tools"
+version = "0.1.0"
+description = "STM32N6 NOR(XSPI2) 签名+烧录 GUI; GUI 用标准库 tkinter, 当前无第三方依赖 (清华源已配置, 后续 uv add 自动走镜像)"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.uv]
+
+[[tool.uv.index]]
+url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+default = true

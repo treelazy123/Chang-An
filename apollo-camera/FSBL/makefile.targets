@@ -1,0 +1,84 @@
+###############################################################################
+# 自动生成，请勿手改。改完 .project / .cproject 之后重跑：
+#     python3 scripts/sync-build-hook.py
+# 生成器与理由见 scripts/sync-build-hook.py 头部注释；本文件入库，Debug/ 不入库。
+#
+# 工程：Apollo_base_FSBL
+# 被 Debug/makefile 最后一行 `-include ../makefile.targets` 读入，CDT 不管辖此文件。
+###############################################################################
+
+# .project 声明挂进工程的源文件对应的对象（含 IDE 已经认识的；下面按实际缺漏过滤）
+HOOK_WANTED := \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_cortex.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_dma.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_dma_ex.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_exti.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_gpio.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_pwr.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_pwr_ex.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_rcc.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_rcc_ex.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_xspi.o \
+    ./Middlewares/ST/STM32_ExtMem_Manager/stm32_boot_xip.o \
+    ./Middlewares/ST/STM32_ExtMem_Manager/stm32_extmem.o \
+    ./Middlewares/ST/STM32_ExtMem_Manager/stm32_psram_driver.o \
+    ./Middlewares/ST/STM32_ExtMem_Manager/stm32_sal_sd.o \
+    ./Middlewares/ST/STM32_ExtMem_Manager/stm32_sal_xspi.o \
+    ./Middlewares/ST/STM32_ExtMem_Manager/stm32_sdcard_driver.o \
+    ./Middlewares/ST/STM32_ExtMem_Manager/stm32_sfdp_data.o \
+    ./Middlewares/ST/STM32_ExtMem_Manager/stm32_sfdp_driver.o \
+    ./Middlewares/ST/STM32_ExtMem_Manager/stm32_user_driver.o
+
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_cortex_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_cortex.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_dma_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_dma.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_dma_ex_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_dma_ex.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_exti_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_exti.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_gpio_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_gpio.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_pwr_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_pwr.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_pwr_ex_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_pwr_ex.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_rcc_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_rcc.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_rcc_ex_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_rcc_ex.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_xspi_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_xspi.c
+SRC_Middlewares_ST_STM32_ExtMem_Manager_stm32_boot_xip_o := ../../Middlewares/ST/STM32_ExtMem_Manager/boot/stm32_boot_xip.c
+SRC_Middlewares_ST_STM32_ExtMem_Manager_stm32_extmem_o := ../../Middlewares/ST/STM32_ExtMem_Manager/stm32_extmem.c
+SRC_Middlewares_ST_STM32_ExtMem_Manager_stm32_psram_driver_o := ../../Middlewares/ST/STM32_ExtMem_Manager/psram/stm32_psram_driver.c
+SRC_Middlewares_ST_STM32_ExtMem_Manager_stm32_sal_sd_o := ../../Middlewares/ST/STM32_ExtMem_Manager/sal/stm32_sal_sd.c
+SRC_Middlewares_ST_STM32_ExtMem_Manager_stm32_sal_xspi_o := ../../Middlewares/ST/STM32_ExtMem_Manager/sal/stm32_sal_xspi.c
+SRC_Middlewares_ST_STM32_ExtMem_Manager_stm32_sdcard_driver_o := ../../Middlewares/ST/STM32_ExtMem_Manager/sdcard/stm32_sdcard_driver.c
+SRC_Middlewares_ST_STM32_ExtMem_Manager_stm32_sfdp_data_o := ../../Middlewares/ST/STM32_ExtMem_Manager/nor_sfdp/stm32_sfdp_data.c
+SRC_Middlewares_ST_STM32_ExtMem_Manager_stm32_sfdp_driver_o := ../../Middlewares/ST/STM32_ExtMem_Manager/nor_sfdp/stm32_sfdp_driver.c
+SRC_Middlewares_ST_STM32_ExtMem_Manager_stm32_user_driver_o := ../../Middlewares/ST/STM32_ExtMem_Manager/user/stm32_user_driver.c
+
+# .cproject 里已配置、但 IDE 生成的 -I 列表里还没有的 include 路径
+# 用 C_INCLUDE_PATH 注入：GCC 认这个环境变量，且搜索顺序在 -I 之后，不会盖掉工程自己的头文件。
+# 这样连 IDE 生成的旧规则（例如 Core/Src/main.c）也能找到新头，无需改 Debug/ 里的文件。
+# 冒号分隔的字面量写在生成时做好，别在 make 里用 $(subst) 拼，空白处理太脆。
+# （.cproject 的 include 已全部被 IDE 生成的 -I 覆盖，本行留空）
+export C_INCLUDE_PATH :=
+
+# 编译命令模板：逐字取自 Debug/ 下 IDE 自己生成的 C 规则，保证标志位与本工程一致
+CC_TEMPLATE = arm-none-eabi-gcc "$<" -mcpu=cortex-m55 -std=gnu11 -g3 -DDEBUG -DUSE_HAL_DRIVER -DSTM32N657xx -c -I../Core/Inc -I../../Drivers/STM32N6xx_HAL_Driver/Inc -I../../Drivers/CMSIS/Device/ST/STM32N6xx/Include -I../../Drivers/STM32N6xx_HAL_Driver/Inc/Legacy -I../../Middlewares/ST/STM32_ExtMem_Manager -I../../Middlewares/ST/STM32_ExtMem_Manager/boot -I../../Middlewares/ST/STM32_ExtMem_Manager/sal -I../../Middlewares/ST/STM32_ExtMem_Manager/nor_sfdp -I../../Middlewares/ST/STM32_ExtMem_Manager/psram -I../../Middlewares/ST/STM32_ExtMem_Manager/sdcard -I../../Middlewares/ST/STM32_ExtMem_Manager/user -I../../Drivers/CMSIS/Include -O0 -ffunction-sections -fdata-sections -Wall -fstack-usage -fcyclomatic-complexity -ftls-model=local-exec -mcmse -MMD -MP -MF"$(@:%.o=%.d)" -MT"$@" --specs=nano.specs -mfpu=fpv5-d16 -mfloat-abi=hard -mthumb -o "$@"
+
+define HOOK_RULE
+$(1): $(2) ../makefile.targets
+	@mkdir -p $$(dir $$@)
+	$$(CC_TEMPLATE)
+endef
+
+# 只补 IDE 清单里真正缺的那些；IDE 一旦学会自己编，这里为空，整段自动失效
+HOOK_MISSING := $(filter-out $(OBJS),$(HOOK_WANTED))
+# USER_OBJS 出现在链接命令里（recipe 是执行时才展开的，所以这里 += 有效）
+USER_OBJS += $(HOOK_MISSING)
+# 再显式把它们挂成产物的依赖：规则的 prerequisite 是解析时展开的，
+# 而 objects.mk 里的 USER_OBJS := 在本文件之前就被 CDT 置空了，只靠 += 不够稳
+$(EXECUTABLES): $(HOOK_MISSING)
+$(foreach o,$(HOOK_MISSING),$(eval $(call HOOK_RULE,$(o),$(SRC_$(subst .,_,$(subst /,_,$(patsubst ./%,%,$(o))))))))
+-include $(HOOK_MISSING:.o=.d)
+
+# make clean 时把补进去的对象一并带走，避免陈旧 .o 混进下次链接
+clean: hook-clean
+hook-clean:
+	-$(RM) $(HOOK_MISSING) $(HOOK_MISSING:.o=.d) $(HOOK_MISSING:.o=.su) $(HOOK_MISSING:.o=.cyclo)
+.PHONY: hook-clean

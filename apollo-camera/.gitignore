@@ -1,0 +1,75 @@
+# =====================================================================
+# Apollo_base (STM32N6) — Git 忽略规则
+# 注意：.gitignore 不支持行尾注释，注释必须独占一行
+# 规则优先级：同一文件内后面命中的规则覆盖前面，例外(!)要写在后面
+# =====================================================================
+
+# ---------- IDE 本地状态（每人不同，不入库）----------
+# CubeIDE workspace 元数据；不要把 workspace 设在仓库根目录
+.metadata/
+# headless build 临时 workspace (FLASH-APOLLO.sh 每次编译重建)
+.build-ws/
+# Eclipse/CDT 工程偏好，含 language.settings.xml 里的工具链绝对路径
+.settings/
+# 调试启动配置：每个人的调试器连接方式不同，本地各自维护
+*.launch
+# CDT 代码索引与构建日志
+*.pdom
+*.log
+.gdbhistory
+
+# ---------- 编译产物（不入库，交付走 tag / Release）----------
+Debug/
+Release/
+build/
+*.o
+*.obj
+*.d
+*.su
+*.cyclo
+*.elf
+*.axf
+*.map
+*.list
+*.lst
+*.bin
+*.hex
+*.srec
+# 若将来需要入库第三方预编译静态库，删除下一行或在其后加 ! 例外
+*.a
+
+# ---------- 本地工具链 / 压缩包护栏（防 GB 级误提交）----------
+/tools/
+/toolchain/
+/gcc-arm-*/
+*.zip
+*.tar.gz
+*.tgz
+*.7z
+*.rar
+*.dmg
+*.pkg
+*.exe
+
+# 烧录工具与配套加载器入库（覆盖上面的 /tools/ 护栏）
+!/tools/
+!/tools/FLASH-APOLLO.sh
+!/tools/loaders/
+!/tools/loaders/*.stldr
+
+# ---------- 操作系统 / 编辑器产生的垃圾 ----------
+.DS_Store
+._*
+Thumbs.db
+desktop.ini
+*~
+\#*\#
+*.bak
+*.orig
+*.rej
+.vscode/
+.idea/
+
+# ---------- 脚本工具产物（scripts/ 下的 .py 要入库，缓存不入库）----------
+__pycache__/
+*.py[cod]
