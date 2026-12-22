@@ -100,6 +100,10 @@ async def measure(args, emit=print, previous_boot=None):
             status = json.loads(await client.read_gatt_char(STATUS))
             if status["phase"] == expected_phase:
                 break
+            if args.mode == "switch" and status["phase"] == PHASE_COEXIST:
+                raise RuntimeError("This board is running coexist firmware. Use measure.py coexist or flash switch firmware.")
+            if args.mode == "coexist" and status["phase"] == PHASE_BLE_ONLY:
+                raise RuntimeError("This board is running switch firmware. Use measure.py switch or flash coexist firmware.")
             if time.monotonic() >= deadline:
                 raise RuntimeError(f"Expected firmware phase {expected_phase}, got {status['phase']}")
             await asyncio.sleep(POLL_SECONDS)
@@ -113,11 +117,17 @@ async def measure(args, emit=print, previous_boot=None):
         if args.ble_only:
             emit(json.dumps(status))
             return
+        if args.mode == "switch":
+            control = client.services.get_characteristic(CONTROL)
+            if control is None or "write-without-response" not in control.properties:
+                raise RuntimeError("Flash the updated switch firmware before running the handoff test")
         start = time.monotonic()
         if args.mode == "switch":
             log("PC_SWITCH_REQUEST")
             await client.write_gatt_char(CONTROL, b"W", response=True)
             log("PC_SWITCH_ACK")
+            log("PC_SWITCH_COMMIT")
+            await client.write_gatt_char(CONTROL, b"G", response=False)
             await asyncio.wait_for(disconnected.wait(), timeout=5)
             log("PC_BLE_DISCONNECTED")
             first_wifi = await await_wifi(args, boot, log)

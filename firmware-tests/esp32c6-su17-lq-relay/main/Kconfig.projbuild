@@ -1,0 +1,25 @@
+menu "ChangAn LQ data link"
+    choice APP_ROLE
+        prompt "Node role"
+        default APP_ROLE_UAV
+        config APP_ROLE_UAV
+            bool "uav"
+        config APP_ROLE_MICRO_UAV
+            bool "micro_uav"
+    endchoice
+
+    config APP_NODE_ID
+        string "Node ID"
+        default "micro-001" if APP_ROLE_MICRO_UAV
+        default "uav-001"
+
+    config APP_AP_NODE_ID
+        string "UAV SoftAP node ID"
+        default "uav-001"
+
+    config APP_NODE_NUMBER
+        int "Numeric source ID in MCR1"
+        depends on APP_ROLE_MICRO_UAV
+        range 0 999
+        default 1
+endmenu

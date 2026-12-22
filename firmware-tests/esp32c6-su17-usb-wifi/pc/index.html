@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SU17 · 图传监视器</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1016;--panel:#121923;--edge:#273241;--text:#ebf1f9;--sub:#9dadbe;--sky:#65b8ff;--green:#52dfbc;--gold:#ffb861}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 "Microsoft YaHei UI","PingFang SC",sans-serif}
+main,header{width:min(1540px,95%);margin:auto}
+header,.row,.metric,.line{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{height:78px}h1,h2,p{margin:0}h1{font-size:19px;font-weight:550;display:flex;align-items:center;gap:12px}
+h1 strong{letter-spacing:.6px;font:700 23px "Segoe UI",sans-serif}h1 svg{color:var(--green)}
+h2{font-size:15px;font-weight:600}small,.muted,.line span{font-size:13px;color:var(--sub)}
+b,time,.mono{font-family:Consolas,"SFMono-Regular",monospace;font-variant-numeric:tabular-nums;font-weight:500}
+time{color:var(--sub);font-size:15px}#state{font-size:13px;display:flex;align-items:center;gap:8px}
+#state:before,.key:before{content:"";background:currentColor;display:inline-block;border-radius:100%;height:8px;width:8px}
+#state{color:var(--gold)}#state.on{color:var(--green)}
+.layout{display:grid;grid-template-columns:minmax(0,2.28fr) minmax(340px,1fr);gap:16px}
+section,aside,article{background:var(--panel);border:1px solid var(--edge);border-radius:12px;overflow:hidden}
+section{display:flex;flex-direction:column}
+#screen{position:relative;background:#05080c;flex:1;aspect-ratio:16/9;width:100%;min-height:260px;display:grid;place-items:center}
+#screen img{position:absolute;width:100%;height:100%;object-fit:contain;inset:0;visibility:hidden}
+#screen.playing img{visibility:visible}#screen.playing #wait{display:none}
+#wait{padding:30px;text-align:center;color:var(--sub)}#wait svg{color:#65778c}
+#message{font-size:16px;margin:10px 0 7px;color:#cbdaeb}
+.bar{min-height:55px;padding:10px 18px}
+button{background:transparent;color:var(--sub);border:1px solid #364353;border-radius:6px;padding:5px 10px;font:inherit;font-size:12px;cursor:pointer}
+button:hover{color:white;border-color:var(--sky)}
+.modebar{border-top:1px solid var(--edge);flex-wrap:wrap;gap:8px}
+#modes{gap:4px}
+#modes button{padding:5px 14px}
+#modes button:disabled{cursor:default;opacity:.55}
+#modes [aria-pressed=true]{background:#133c37;border-color:var(--green);color:var(--green);opacity:1!important}
+#history{font-size:13px;color:var(--sky);text-decoration:none;border:1px solid #314357;padding:5px 10px;border-radius:6px}
+#history:hover{border-color:var(--sky)}#history.warn{color:var(--gold)}
+@media(max-width:520px){header{height:auto;flex-wrap:wrap;padding:12px 0}}
+aside{padding:19px 21px;display:flex;flex-direction:column;gap:14px}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:22px 10px;padding:17px 0;border-block:1px solid var(--edge)}
+.metrics p{font-size:13px;color:var(--sub);margin-bottom:3px}
+.metrics b{font-size:clamp(24px,2vw,34px);line-height:1.3}
+.metrics small{margin-left:5px}.metrics .muted{font-size:12px}
+.sky{color:var(--sky)}.green{color:var(--green)}.gold{color:var(--gold)}
+.line{padding:4px 0;flex-wrap:wrap}.line b{font-size:15px}
+.details{display:flex;flex-direction:column;justify-content:space-evenly;flex:1}
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0}
+article{padding:16px 20px 10px}canvas{width:100%;height:138px;display:block}
+.key{font-size:12px}.key:before{height:7px;width:7px;margin-right:6px}
+footer{color:var(--sub);font-size:12px;line-height:1.8;padding-bottom:20px}
+@media(max-width:980px){.layout,.charts{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(4,1fr)}.details{display:grid;grid-template-columns:1fr 1fr;column-gap:25px}}
+@media(max-width:630px){.metrics{grid-template-columns:1fr 1fr}.details{display:block}time{display:none}#screen{min-height:200px}.row{flex-wrap:wrap}h1{font-size:16px}.charts .row{gap:7px}}
+</style>
+<header>
+<h1><svg width="29" height="29" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="16" cy="15" r="3"/><path d="M10 9a9 9 0 0 0 0 12m12-12a9 9 0 0 1 0 12M6 5a14 14 0 0 0 0 20M26 5a14 14 0 0 1 0 20M12 29l4-11 4 11"/></svg><strong>SU17</strong> 图传监视器</h1>
+<div class="row"><a id="history" href="/history" target="_blank" rel="noopener">链路历史 ↗</a><span id="state">等待连接</span><time></time></div>
+</header>
+<main>
+<div class="layout">
+<section>
+<div id="screen">
+<img alt="SU17 高清云台直播">
+<div id="wait"><svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="12" width="26" height="24" rx="4"/><path d="M31 20l11-6v20l-11-6z"/></svg>
+<p id="message">等待视频输入</p><small id="hint"></small></div>
+</div>
+<div class="row bar"><div>高清云台　<span class="muted mono" id="address">—</span></div><div class="row"><button id="retry">重连预览</button><button id="full">全屏预览</button></div></div>
+<div class="row bar modebar">
+<div class="row"><span>传输模式</span><div class="row" id="modes" role="group" aria-label="传输模式">
+<button data-mode="fec" disabled>FEC</button><button data-mode="arq" disabled>ARQ</button><button data-mode="normal" disabled>正常传输</button>
+</div></div><span class="muted" id="modeInfo" role="status">等待视频输入</span>
+</div>
+</section>
+<aside>
+<div class="row"><h2>链路质量</h2><span class="muted">最近 5 秒</span></div>
+<div class="metrics">
+<div><p>电脑 ↔ C6</p><b id="c6" class="sky">—</b><small>ms</small><div class="muted mono" id="c6p">P95 —</div></div>
+<div><p>电脑 ↔ SU17</p><b id="su17" class="green">—</b><small>ms</small><div class="muted mono" id="su17p">P95 —</div></div>
+<div><p>原始丢包率</p><b class="gold" id="loss">—</b><small>%</small><div class="muted" id="repair"></div></div>
+<div><p>残余丢包率</p><b class="green" id="residual">—</b><small>%</small><div class="muted" id="missing"></div></div>
+</div>
+<div class="details">
+<div class="line"><span>有效视频码率</span><b id="rate">—</b></div>
+<div class="line"><span>UDP 接收速率（含冗余及重传）</span><b id="wire">—</b></div>
+<div class="line"><span>C6 信号强度</span><b id="rssi">—</b></div>
+<div class="line"><span>C6 发送队列</span><b id="depth">—</b></div>
+<div class="line"><span>C6 本地丢弃 / USB 跳过</span><b id="drops">—</b></div>
+<div id="s31panel" hidden>
+<div class="line"><span>S31 数据口 / C6 关联</span><b id="s31state">—</b></div>
+<div class="line"><span>S31 丢弃 / 电脑 USB 跳过</span><b id="s31drops">—</b></div>
+</div>
+<div class="line"><span>电脑预览丢弃</span><b id="preview">—</b></div>
+<div class="line"><span>解码超时重启 / 网页重连</span><b id="recoveries">—</b></div>
+</div>
+</aside>
+</div>
+<div class="charts">
+<article><div class="row"><h2>往返时间 <small>ms</small></h2><div class="row"><span class="key sky">C6</span><span class="key green">SU17</span></div></div><canvas id="rttChart"></canvas></article>
+<article><div class="row"><h2>视频丢包率 <small>%</small></h2><div class="row"><span class="key gold">原始</span><span class="key green">残余</span></div></div><canvas id="lossChart"></canvas></article>
+</div>
+<footer>RTT 包含探测包的排队与处理时间。丢包率按视频数据包序号统计，恢复窗口 90 ms。C6 丢弃与 USB 跳过从设备启动时累计，预览丢弃从电脑接收程序启动时累计。</footer>
+</main>
+<script>
+const el=id=>document.getElementById(id)
+const put=(id,text)=>{el(id).textContent=text}
+const fmt=(value,places=1,suffix='')=>Number.isFinite(value)?value.toFixed(places)+suffix:'—'
+const samples=[]
+const screenBox=el('screen'), image=screenBox.querySelector('img')
+// Read the multipart body explicitly. An <img> alone can keep displaying
+// the last JPEG after a clean EOF without firing an error.
+let connection=null, url=null, playing=false, opens=0, wantVideo=false
+function clearPicture(){
+  playing=false
+  screenBox.classList.remove('playing')
+  image.removeAttribute('src')
+  if(url)URL.revokeObjectURL(url)
+  url=null
+}
+image.onload=()=>{
+  if(!url||!connection||connection.signal.aborted)return
+  playing=true
+  screenBox.classList.add('playing')
+}
+image.onerror=()=>{if(url)connection?.abort()}
+async function preview(){
+  if(!wantVideo||connection)return
+  const ctrl=connection=new AbortController()
+  opens++
+  let timer
+  function arm(){
+    clearTimeout(timer)
+    timer=setTimeout(()=>ctrl.abort(),2500)
+  }
+  arm()
+  try{
+    const response=await fetch('/video',{cache:'no-store',signal:ctrl.signal})
+    if(!response.ok)throw Error('video HTTP')
+    const reader=response.body.getReader(), decoder=new TextDecoder()
+    const header=new Uint8Array(256)
+    let jpeg=null, offset=0
+    while(!ctrl.signal.aborted){
+      const {value,done}=await reader.read()
+      if(done)break
+      let newest=null
+      for(let i=0;i<value.length;){
+        if(!jpeg){
+          if(offset>=header.length)throw Error('MJPEG header')
+          header[offset++]=value[i++]
+          if(offset<4||header[offset-1]!==10||header[offset-2]!==13||
+             header[offset-3]!==10||header[offset-4]!==13)continue
+          const match=/Content-Length:\s*(\d+)/i.exec(decoder.decode(header.subarray(0,offset)))
+          const size=match?Number(match[1]):0
+          if(!size||size>8*1024*1024)throw Error('MJPEG size')
+          jpeg=new Uint8Array(size)
+          offset=0
+        }else{
+          const n=Math.min(value.length-i,jpeg.length-offset)
+          jpeg.set(value.subarray(i,i+n),offset)
+          i+=n;offset+=n
+          if(offset===jpeg.length){newest=jpeg;jpeg=null;offset=0}
+        }
+      }
+      if(newest&&!ctrl.signal.aborted){
+        arm()
+        const prior=url
+        url=URL.createObjectURL(new Blob([newest],{type:'image/jpeg'}))
+        image.src=url
+        if(prior)URL.revokeObjectURL(prior)
+      }
+    }
+  }catch(e){
+    if(!ctrl.signal.aborted)console.warn('预览流中断',e)
+  }finally{
+    clearTimeout(timer)
+    ctrl.abort()
+    clearPicture()
+    connection=null
+    if(wantVideo)setTimeout(preview,300)
+  }
+}
+el('retry').onclick=()=>{if(connection)connection.abort();else preview()}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)preview()})
+el('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():screenBox.requestFullscreen()
+function plot(id,keys,colors,floor){
+  const canvas=el(id), ctx=canvas.getContext('2d'), scale=devicePixelRatio||1
+  const w=canvas.clientWidth,h=canvas.clientHeight
+  canvas.width=w*scale;canvas.height=h*scale;ctx.scale(scale,scale)
+  const max=Math.max(floor,...samples.flatMap(s=>keys.map(k=>s[k]||0)))
+  const top=Math.ceil(max/floor)*floor
+  const x=t=>44+(w-54)*(1-t/60),y=v=>17+(h-42)*(1-v/top)
+  ctx.font='11px Consolas, monospace';ctx.lineWidth=1
+  for(let i=0;i<=2;i++){
+    const v=i*top/2;ctx.strokeStyle='#283441';ctx.fillStyle='#97a7ba';ctx.textAlign='right'
+    ctx.fillText(String(v),36,y(v)+4);ctx.beginPath();ctx.moveTo(44,y(v));ctx.lineTo(w-10,y(v));ctx.stroke()
+  }
+  for(let t=60;t>=0;t-=15){ctx.textAlign=t===0?'right':'center';ctx.fillText(t?'-'+t+'s':'现在',x(t),h-5)}
+  const now=performance.now()
+  keys.forEach((k,i)=>{
+    ctx.strokeStyle=colors[i];ctx.lineWidth=2;ctx.beginPath()
+    let move=true
+    for(const s of samples){
+      if(!Number.isFinite(s[k])){move=true;continue}
+      const age=(now-s.time)/1000
+      if(age>60)continue
+      if(move)ctx.moveTo(x(age),y(s[k]));else ctx.lineTo(x(age),y(s[k]))
+      move=false
+    }
+    ctx.stroke()
+  })
+}
+let switching=null, modeError=0
+const modeButtons=document.querySelectorAll('#modes button')
+for(const button of modeButtons)button.onclick=async()=>{
+  const target=button.dataset.mode
+  switching={target,until:performance.now()+3000}
+  modeError=0
+  for(const b of modeButtons)b.disabled=true
+  put('modeInfo','正在切换到 '+button.textContent+'…')
+  try{
+    const r=await fetch('/mode',{method:'POST',headers:{'X-Video-Mode':target},signal:AbortSignal.timeout(2000)})
+    if(!r.ok)throw Error('mode')
+  }catch{switching=null;modeError=performance.now()+5000}
+}
+function renderMode(s){
+  const now=performance.now()
+  if(switching?.target===s.mode)switching=null
+  if(switching&&now>switching.until){switching=null;modeError=now+5000}
+  for(const b of modeButtons){
+    const active=b.dataset.mode===s.mode
+    b.setAttribute('aria-pressed',String(active))
+    b.disabled=active||!!switching||!s.online||!s.live||!s.mode||s.legacy
+  }
+  if(switching)return
+  put('modeInfo',now<modeError?'切换未确认，请检查固件及回传链路':
+    !s.live?'等待视频输入':s.legacy?'原始 TS 不支持切换':!s.online?'等待 C6 回传':
+    s.mode==='arq'?(s.nacks>=4&&!s.retransmissions?'未收到重传，请检查固件与回传链路':
+      '近 5 秒 · 请求 '+s.nacks+' 次 · 收到重传 '+s.retransmissions+' 包'):
+    s.mode==='fec'?'前向纠错 · 无重传':'仅重排 · 无纠错或重传')
+}
+function render(s){
+  renderMode(s)
+  put('history',s.history_error?'历史写入失败 ↗':s.history_skipped?'历史有缺样 ↗':'链路历史 ↗')
+  el('history').classList.toggle('warn',!!(s.history_error||s.history_skipped))
+  const online=s.online,active=s.live
+  const state=s.error?'监视器已断开':active?(!playing?'画面恢复中':s.legacy?'原始 TS':online?'图传在线':'视频接收中'):online?'C6 已连接':s.s31_port&&!s.s31_online?'等待 S31':'等待 C6'
+  put('state',state);el('state').classList.toggle('on',!!active&&playing)
+  put('address',s.s31_port?'S31 USB '+(s.s31_usb_speed||'OTG')+' · '+s.s31_port+(s.peer?' · C6 '+s.peer:''):(s.peer||'本机监听')+' · UDP '+(s.port||'—'))
+  el('s31panel').hidden=!s.s31_port
+  put('s31state',s.s31_online?(s.s31_usb_speed==='HS'?'高速 HS':'全速 FS')+' / '+(s.s31_station?'已关联':'未关联'):'等待 USB')
+  el('s31state').classList.toggle('gold',s.s31_usb_speed==='FS')
+  put('s31drops',fmt(s.s31_drops,0)+' / '+fmt(s.s31_skipped,0,' B'))
+  put('message',s.error?'电脑接收程序已停止':s.decoder===false?'找不到 FFmpeg':s.picture?'正在连接预览':active?'等待可解码画面':online?'等待 SU17 视频':'等待 C6 接入')
+  put('hint',s.error?'重新运行 monitor.py':s.decoder===false?'检查 FFmpeg 路径后重启接收程序':s.picture?'已解码，正在重新获取图像':active?'等待完整的 H.264 关键帧，解码超时后自动重试':online?'检查机载端 send.py 和 USB 连接':'检查热点、目标 IP 和 UDP '+s.port+' / '+(s.port+1))
+  put('recoveries',fmt(s.decoder_restarts,0)+' / '+Math.max(0,opens-1))
+  if(s.s31_port&&!active&&!online&&s.decoder!==false){
+    put('message',s.s31_online?'等待 C6 数据':'等待 S31 数据口')
+    put('hint',!s.s31_online?'检查 Korvo-1 OTG 设备接线和 SU17S31AP 数据口':s.s31_station?'已关联，等待 C6 上报状态':'检查 C6 是否烧录同组配对固件')
+  }
+  for(const name of ['c6','su17']){
+    put(name,fmt(s[name]));put(name+'p','P95 '+fmt(s[name+'_p95'],1,' ms'))
+  }
+  put('loss',fmt(s.loss,2));put('residual',fmt(s.residual,2))
+  put('repair',s.loss==null?'等待序号':'恢复 '+s.repaired+' 包')
+  put('missing',s.loss==null?'等待序号':'缺失 '+s.missing+' / '+s.expected+' 包')
+  put('rate',fmt(s.bitrate,2,' Mbps'));put('wire',s.legacy?'—':fmt(s.wire,2,' Mbps'))
+  put('rssi',fmt(s.rssi,0,' dBm'));put('depth',fmt(s.depth,0,' / 40'))
+  put('drops',online?s.drops+' / '+s.skipped+' B':'—');put('preview',fmt(s.preview_drops,0))
+  samples.push({...s,time:performance.now()})
+  while(samples.length>125)samples.shift()
+  plot('rttChart',['c6','su17'],['#65b8ff','#52dfbc'],10)
+  plot('lossChart',['loss','residual'],['#ffb861','#52dfbc'],1)
+}
+async function update(){
+  document.querySelector('time').textContent=new Date().toLocaleTimeString('zh-CN',{hour12:false})
+  try{
+    const data=await (await fetch('/stats',{signal:AbortSignal.timeout(2200)})).json()
+    wantVideo=!!data.picture
+    if(wantVideo)preview()
+    else connection?.abort()
+    render(data)
+  }catch{wantVideo=false;connection?.abort();render({error:true})}
+  setTimeout(update,500)
+}
+update()
+</script>
+</html>

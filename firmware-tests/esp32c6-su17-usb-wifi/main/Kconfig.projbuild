@@ -1,0 +1,20 @@
+menu "SU17 USB to Wi-Fi"
+
+    config SU17_SSID
+        string "Wi-Fi STA SSID (2.4 GHz)"
+        default ""
+
+    config SU17_PASSWORD
+        string "Wi-Fi password (empty for an open network)"
+        default ""
+
+    config SU17_RECEIVER
+        string "Receiver IPv4 address"
+        default ""
+
+    config SU17_PORT
+        int "Receiver UDP port"
+        range 1 65534
+        default 5600
+
+endmenu
