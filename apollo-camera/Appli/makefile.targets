@@ -1,0 +1,152 @@
+###############################################################################
+# 自动生成，请勿手改。改完 .project / .cproject 之后重跑：
+#     python3 scripts/sync-build-hook.py
+# 生成器与理由见 scripts/sync-build-hook.py 头部注释；本文件入库，Debug/ 不入库。
+#
+# 工程：Apollo_base_Appli
+# 被 Debug/makefile 最后一行 `-include ../makefile.targets` 读入，CDT 不管辖此文件。
+###############################################################################
+
+# .project 声明挂进工程的源文件对应的对象（含 IDE 已经认识的；下面按实际缺漏过滤）
+HOOK_WANTED := \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_cortex.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_dcmipp.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_dma.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_dma_ex.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_exti.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_gpio.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_i2c.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_i2c_ex.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_pwr.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_pwr_ex.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_rcc.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_rcc_ex.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_rif.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_spi.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_spi_ex.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_tim.o \
+    ./Drivers/STM32N6xx_HAL_Driver/stm32n6xx_hal_tim_ex.o \
+    ./Drivers/board/board_csi.o \
+    ./Drivers/board/board_spi.o \
+    ./Drivers/vl53l9/vl53l9.o \
+    ./Drivers/vl53l9/vl53l9_utils.o \
+    ./Drivers/vl53l9-port/vl53l9_stm32.o \
+    ./Drivers/vl53l9-transform/confidence.o \
+    ./Drivers/vl53l9-transform/depth16.o \
+    ./Drivers/vl53l9-transform/distance_calibration.o \
+    ./Drivers/vl53l9-transform/distance_check.o \
+    ./Drivers/vl53l9-transform/dmax.o \
+    ./Drivers/vl53l9-transform/extract.o \
+    ./Drivers/vl53l9-transform/flying_pixel.o \
+    ./Drivers/vl53l9-transform/radial_to_perp.o \
+    ./Drivers/vl53l9-transform/ratenorm.o \
+    ./Drivers/vl53l9-transform/reflectance.o \
+    ./Drivers/vl53l9-transform/sharpener.o \
+    ./Drivers/vl53l9-transform/smart_integration.o \
+    ./Drivers/vl53l9-transform/tnr.o \
+    ./Drivers/vl53l9-transform/vl53l9_transform.o \
+    ./Drivers/vl53l9-transform/vl53l9_transform_utils.o \
+    ./Middlewares/RTOS2/CMSIS/RTOS2/Core/TZ_Secure_Only/cmsis_os2.o \
+    ./Middlewares/RTOS2/CMSIS/RTOS2/Core/TZ_Secure_Only/croutine.o \
+    ./Middlewares/RTOS2/CMSIS/RTOS2/Core/TZ_Secure_Only/event_groups.o \
+    ./Middlewares/RTOS2/CMSIS/RTOS2/Core/TZ_Secure_Only/list.o \
+    ./Middlewares/RTOS2/CMSIS/RTOS2/Core/TZ_Secure_Only/port.o \
+    ./Middlewares/RTOS2/CMSIS/RTOS2/Core/TZ_Secure_Only/portasm.o \
+    ./Middlewares/RTOS2/CMSIS/RTOS2/Core/TZ_Secure_Only/queue.o \
+    ./Middlewares/RTOS2/CMSIS/RTOS2/Core/TZ_Secure_Only/stream_buffer.o \
+    ./Middlewares/RTOS2/CMSIS/RTOS2/Core/TZ_Secure_Only/tasks.o \
+    ./Middlewares/RTOS2/CMSIS/RTOS2/Core/TZ_Secure_Only/timers.o \
+    ./Middlewares/RTOS2/CMSIS/RTOS2/Heap/Heap_4/heap_4.o \
+    ./Components/tof/postprocess_csi.o \
+    ./Components/tof/tof.o \
+    ./Components/spi_link/spi_link.o \
+    ./Components/spi_link/dpt_codec.o \
+    ./Components/spi_link/frame_stream.o
+
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_cortex_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_cortex.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_dcmipp_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_dcmipp.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_dma_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_dma.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_dma_ex_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_dma_ex.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_exti_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_exti.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_gpio_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_gpio.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_i2c_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_i2c.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_i2c_ex_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_i2c_ex.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_pwr_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_pwr.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_pwr_ex_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_pwr_ex.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_rcc_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_rcc.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_rcc_ex_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_rcc_ex.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_rif_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_rif.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_spi_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_spi.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_spi_ex_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_spi_ex.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_tim_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_tim.c
+SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_tim_ex_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_tim_ex.c
+SRC_Drivers_board_board_csi_o := ../../Drivers/board/Src/board_csi.c
+SRC_Drivers_board_board_spi_o := ../../Drivers/board/Src/board_spi.c
+SRC_Drivers_vl53l9_vl53l9_o := ../../Drivers/vl53l9/Core/Src/vl53l9.c
+SRC_Drivers_vl53l9_vl53l9_utils_o := ../../Drivers/vl53l9/Utils/Src/vl53l9_utils.c
+SRC_Drivers_vl53l9-port_vl53l9_stm32_o := ../../Drivers/vl53l9-port/Src/vl53l9_stm32.c
+SRC_Drivers_vl53l9-transform_confidence_o := ../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/src/algo/confidence.c
+SRC_Drivers_vl53l9-transform_depth16_o := ../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/src/algo/depth16.c
+SRC_Drivers_vl53l9-transform_distance_calibration_o := ../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/src/algo/distance_calibration.c
+SRC_Drivers_vl53l9-transform_distance_check_o := ../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/src/algo/distance_check.c
+SRC_Drivers_vl53l9-transform_dmax_o := ../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/src/algo/dmax.c
+SRC_Drivers_vl53l9-transform_extract_o := ../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/src/algo/extract.c
+SRC_Drivers_vl53l9-transform_flying_pixel_o := ../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/src/algo/flying_pixel.c
+SRC_Drivers_vl53l9-transform_radial_to_perp_o := ../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/src/algo/radial_to_perp.c
+SRC_Drivers_vl53l9-transform_ratenorm_o := ../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/src/algo/ratenorm.c
+SRC_Drivers_vl53l9-transform_reflectance_o := ../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/src/algo/reflectance.c
+SRC_Drivers_vl53l9-transform_sharpener_o := ../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/src/algo/sharpener.c
+SRC_Drivers_vl53l9-transform_smart_integration_o := ../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/src/algo/smart_integration.c
+SRC_Drivers_vl53l9-transform_tnr_o := ../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/src/algo/tnr.c
+SRC_Drivers_vl53l9-transform_vl53l9_transform_o := ../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/src/vl53l9_transform.c
+SRC_Drivers_vl53l9-transform_vl53l9_transform_utils_o := ../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/src/vl53l9_transform_utils.c
+SRC_Middlewares_RTOS2_CMSIS_RTOS2_Core_TZ_Secure_Only_cmsis_os2_o := ../../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.c
+SRC_Middlewares_RTOS2_CMSIS_RTOS2_Core_TZ_Secure_Only_croutine_o := ../../Middlewares/Third_Party/FreeRTOS/Source/croutine.c
+SRC_Middlewares_RTOS2_CMSIS_RTOS2_Core_TZ_Secure_Only_event_groups_o := ../../Middlewares/Third_Party/FreeRTOS/Source/event_groups.c
+SRC_Middlewares_RTOS2_CMSIS_RTOS2_Core_TZ_Secure_Only_list_o := ../../Middlewares/Third_Party/FreeRTOS/Source/list.c
+SRC_Middlewares_RTOS2_CMSIS_RTOS2_Core_TZ_Secure_Only_port_o := ../../Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM55_NTZ/non_secure/port.c
+SRC_Middlewares_RTOS2_CMSIS_RTOS2_Core_TZ_Secure_Only_portasm_o := ../../Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM55_NTZ/non_secure/portasm.c
+SRC_Middlewares_RTOS2_CMSIS_RTOS2_Core_TZ_Secure_Only_queue_o := ../../Middlewares/Third_Party/FreeRTOS/Source/queue.c
+SRC_Middlewares_RTOS2_CMSIS_RTOS2_Core_TZ_Secure_Only_stream_buffer_o := ../../Middlewares/Third_Party/FreeRTOS/Source/stream_buffer.c
+SRC_Middlewares_RTOS2_CMSIS_RTOS2_Core_TZ_Secure_Only_tasks_o := ../../Middlewares/Third_Party/FreeRTOS/Source/tasks.c
+SRC_Middlewares_RTOS2_CMSIS_RTOS2_Core_TZ_Secure_Only_timers_o := ../../Middlewares/Third_Party/FreeRTOS/Source/timers.c
+SRC_Middlewares_RTOS2_CMSIS_RTOS2_Heap_Heap_4_heap_4_o := ../../Middlewares/Third_Party/FreeRTOS/Source/portable/MemMang/heap_4.c
+SRC_Components_tof_postprocess_csi_o := ../../Components/tof/Src/postprocess_csi.c
+SRC_Components_tof_tof_o := ../../Components/tof/Src/tof.c
+SRC_Components_spi_link_spi_link_o := ../../Components/spi_link/Src/spi_link.c
+SRC_Components_spi_link_dpt_codec_o := ../../Components/spi_link/Src/dpt_codec.c
+SRC_Components_spi_link_frame_stream_o := ../../Components/spi_link/Src/frame_stream.c
+
+# .cproject 里已配置、但 IDE 生成的 -I 列表里还没有的 include 路径
+# 用 C_INCLUDE_PATH 注入：GCC 认这个环境变量，且搜索顺序在 -I 之后，不会盖掉工程自己的头文件。
+# 这样连 IDE 生成的旧规则（例如 Core/Src/main.c）也能找到新头，无需改 Debug/ 里的文件。
+# 冒号分隔的字面量写在生成时做好，别在 make 里用 $(subst) 拼，空白处理太脆。
+# （.cproject 的 include 已全部被 IDE 生成的 -I 覆盖，本行留空）
+export C_INCLUDE_PATH :=
+
+# 编译命令模板：逐字取自 Debug/ 下 IDE 自己生成的 C 规则，保证标志位与本工程一致
+CC_TEMPLATE = arm-none-eabi-gcc "$<" -mcpu=cortex-m55 -std=gnu11 -g3 -DDEBUG -DUSE_HAL_DRIVER -DSTM32N657xx -c -I../Core/Inc -I../../Secure_nsclib -I../../Middlewares/Third_Party/FreeRTOS/Source/include/ -I../../Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM55_NTZ/non_secure/ -I../../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/ -I../../Middlewares/Third_Party/CMSIS/RTOS2/Include/ -I../../Drivers/STM32N6xx_HAL_Driver/Inc -I../../Drivers/CMSIS/Device/ST/STM32N6xx/Include -I../../Drivers/STM32N6xx_HAL_Driver/Inc/Legacy -I../../Drivers/CMSIS/Include -I../../Drivers/vl53l9/Core/Inc -I../../Drivers/vl53l9/Utils/Inc -I../../Drivers/vl53l9/port/Inc -I../../Drivers/vl53l9-port/Inc -I../../Drivers/board/Inc -I../../Drivers/vl53l9-port/Inc/hal -I../../Drivers/vl53l9-transform/media-c/include/public -I../../Drivers/vl53l9-transform/transform-c/include/public -I../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/include/public -I../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/include/private -I../../Components/tof/Inc -I../../Components/spi_link/Inc -O0 -ffunction-sections -fdata-sections -Wall -fstack-usage -fcyclomatic-complexity -ftls-model=local-exec -mcmse -MMD -MP -MF"$(@:%.o=%.d)" -MT"$@" --specs=nano.specs -mfpu=fpv5-d16 -mfloat-abi=hard -mthumb -o "$@"
+
+define HOOK_RULE
+$(1): $(2) ../makefile.targets
+	@mkdir -p $$(dir $$@)
+	$$(CC_TEMPLATE)
+endef
+
+# 只补 IDE 清单里真正缺的那些；IDE 一旦学会自己编，这里为空，整段自动失效
+HOOK_MISSING := $(filter-out $(OBJS),$(HOOK_WANTED))
+# USER_OBJS 出现在链接命令里（recipe 是执行时才展开的，所以这里 += 有效）
+USER_OBJS += $(HOOK_MISSING)
+# 再显式把它们挂成产物的依赖：规则的 prerequisite 是解析时展开的，
+# 而 objects.mk 里的 USER_OBJS := 在本文件之前就被 CDT 置空了，只靠 += 不够稳
+$(EXECUTABLES): $(HOOK_MISSING)
+$(foreach o,$(HOOK_MISSING),$(eval $(call HOOK_RULE,$(o),$(SRC_$(subst .,_,$(subst /,_,$(patsubst ./%,%,$(o))))))))
+-include $(HOOK_MISSING:.o=.d)
+
+# make clean 时把补进去的对象一并带走，避免陈旧 .o 混进下次链接
+clean: hook-clean
+hook-clean:
+	-$(RM) $(HOOK_MISSING) $(HOOK_MISSING:.o=.d) $(HOOK_MISSING:.o=.su) $(HOOK_MISSING:.o=.cyclo)
+.PHONY: hook-clean

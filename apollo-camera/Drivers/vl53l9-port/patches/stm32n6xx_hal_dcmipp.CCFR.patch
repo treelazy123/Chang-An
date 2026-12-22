@@ -1,0 +1,22 @@
+diff --git a/Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_dcmipp.c b/Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_dcmipp.c
+index e23b177..306a607 100644
+--- a/Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_dcmipp.c
++++ b/Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_dcmipp.c
+@@ -721,7 +721,7 @@ HAL_StatusTypeDef HAL_DCMIPP_CSI_SetConfig(const DCMIPP_HandleTypeDef *hdcmipp,
+   CLEAR_REG(csi_instance->PTCR0);
+ 
+   /* Set hsfreqrange */
+-  MODIFY_REG(csi_instance->PFCR, CSI_PFCR_HSFR, (0x0CU << CSI_PFCR_CCFR_Pos) |
++  MODIFY_REG(csi_instance->PFCR, CSI_PFCR_HSFR, (0x20U << CSI_PFCR_CCFR_Pos) |
+              (SNPS_Freqs[pCSI_Config->PHYBitrate].hsfreqrange << CSI_PFCR_HSFR_Pos));
+ 
+   /* set reg @08 deskew_polarity_rw 1'b1 */
+@@ -737,7 +737,7 @@ HAL_StatusTypeDef HAL_DCMIPP_CSI_SetConfig(const DCMIPP_HandleTypeDef *hdcmipp,
+   DCMIPP_CSI_WritePHYReg(csi_instance, 0x00, 0xe3, SNPS_Freqs[pCSI_Config->PHYBitrate].osc_freq_target & 0xFFU);
+ 
+   /* set basedir_0 to RX DLD 0 RX, 1 TX. Synopsys 1 RX 0 TX  + freq range */
+-  WRITE_REG(csi_instance-> PFCR, (0x0CU << CSI_PFCR_CCFR_Pos) |
++  WRITE_REG(csi_instance-> PFCR, (0x20U << CSI_PFCR_CCFR_Pos) |
+             (SNPS_Freqs[pCSI_Config->PHYBitrate].hsfreqrange << CSI_PFCR_HSFR_Pos) | CSI_PFCR_DLD);
+ 
+   /* Enable the D-PHY_RX lane(s) etc */

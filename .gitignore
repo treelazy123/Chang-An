@@ -8,4 +8,5 @@
 **/build/
 **/.env
 **/.env.local
-tips.txt
+.vscode
+apollo-camera/tools/figures

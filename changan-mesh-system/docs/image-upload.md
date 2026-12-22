@@ -1,212 +1,122 @@
 # 图片帧上传对接（C6 → Jetson 落盘）
 
-叶子节点（ESP32-C6 / `micro_uav`）经 mesh 树把图片帧上行到 root，Jetson 侧控制器按
-分块重组并落盘。本文档定义两端对接契约，供视频截帧提供方与存储侧对接使用。
-
-上传链路已从「一次性遍历静态资产表」改为**帧队列 + 事件触发**：生产者（未来视频截帧
-任务）把一帧压入队列，传输端（`mqtt_serial`）自动取走、分块上传，发完即释放并取下一帧。
+L4 叶子节点（`micro_uav`）经 mesh 树把图片帧上行到 root，Jetson 侧控制器分块重组并落盘。图片代码只在 L4 编译；L2 `ugv`、L3 `uav` 与 root 仅做 IP 转发。
 
 ## 传输链路
 
-树状上行无需任何中继代码：MQTT 是节点↔broker 的端到端连接；mesh 已开启 IP 转发
-（`IP_FORWARD`），root C6 经 USB 隧道把 TCP 字节转发到 host 的 Mosquitto（:8883）。
-多个叶子各自独立上传、互不干扰。
-
 ```
-帧源(视频截帧/自测) → image_upload_enqueue() → 帧队列(image_upload, 5槽丢最旧)
-  → mqtt_serial 分块(4096B→base64) → mesh/v1/nodes/<id>/image
-  → mesh IP 转发 → root C6 USB 隧道 → host ugv-serial-bridge → Mosquitto:8883
+帧源（Apollo 深度帧/自测，仅 L4）
+  → image_upload_enqueue() → 1 槽队列（队满丢最旧）
+  → mqtt_serial 分块（8192 B → base64，QoS0）
+  → mesh/v1/nodes/<id>/image → mesh IP 转发
+  → root USB 隧道 → host ugv-serial-bridge → Mosquitto:8883
   → Controller → ImageSink → <image_dir>/<node_id>/<name>
 ```
 
 ## 接口契约
 
-### Topic
+### Topic 与传输语义
 
-```
-mesh/v1/nodes/<node_id>/image
-```
-
-QoS 1，retain = false。`<node_id>` 即节点在 inventory 中的 ID（如 `micro-001`）。
+- Topic：`mesh/v1/nodes/<node_id>/image`；QoS 0，`retain=false`。
+- TLS/TCP 会话内保证可靠有序；图片块使用 QoS0，避免 C6 outbox 再复制约 11 KB 载荷。
+- 会话中断或主机重启时，在途/排队帧可能丢失；host 丢弃不完整帧，不做重传/持久化。
 
 ### 消息体（每块一条）
-
-一帧被切成 N 块，每块一条消息：
 
 ```json
 {
   "v": 1,
   "type": "image",
   "node_id": "micro-001",
-  "image_id": "fig-001.jpg",
-  "name": "fig-001.jpg",
+  "image_id": "depth-009446.dpt",
+  "name": "depth-009446.dpt",
   "seq": 0,
-  "count": 23,
-  "total_bytes": 46434,
-  "data": "<base64 of this 4096-byte chunk>"
+  "count": 2,
+  "total_bytes": 14918,
+  "data": "<base64 of 8192-byte chunk>"
 }
 ```
 
 | 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `v` | int | 协议版本，固定 `1` |
-| `type` | string | 固定 `"image"` |
-| `node_id` | string | 发送节点 ID，须等于 topic 中的 node_id |
-| `image_id` | string | 帧唯一标识，分块重组的主键之一 |
-| `name` | string | 落盘文件名（可缺省，缺省取 `image_id`） |
-| `seq` | int | 块序号，0 起，满足 `0 ≤ seq < count` |
-| `count` | int | 本帧总块数（≥1） |
-| `total_bytes` | int | 整帧字节数（信息性字段） |
-| `data` | string | 本块二进制经标准 base64 编码后的文本 |
+|---|---|---|
+| `v` / `type` | int / string | 固定 `1` / `"image"` |
+| `node_id` | string | 发送节点 ID，须与 topic 中一致 |
+| `image_id` | string | 帧唯一标识，重组主键 |
+| `name` | string | 落盘文件名；缺省取 `image_id` |
+| `seq` / `count` | int | 块序号（0 起）与本帧总块数（1–100000） |
+| `total_bytes` | int | 整帧原始字节数（信息性字段） |
+| `data` | string | 本块二进制经标准 base64 编码 |
 
-### 分块规则
+### 分块与重组
 
-- 每块原始二进制 **4096 字节** → base64 5464 字符 → 整条 JSON ≈ 5.6 KB。
-- 上限来源：broker `max_packet_size 16384`、节点 MQTT `buffer.out_size 8192`，宿主
-  控制器对 `image` 主题放宽到 `IMAGE_PAYLOAD_MAX = 16384`（其余消息仍为 2048）。
-- 最后一帧不足 4096 字节按实际长度编码；单帧 ≤4096 字节则 `count=1`。
-
-### 重组规则（host 侧）
-
-- 以 `(node_id, image_id)` 为主键缓冲各块，**乱序到达也正确**。
-- 集齐 `count` 块后按 `seq` 拼接写盘。
-- 丢弃条件：`retain` 消息、`seq`/`count` 非法、`data` 非合法 base64、`count > 100000`。
-- 内存有界：未完成的半成品在 10 分钟无新块后丢弃；同时最多保留 64 个、合计 64MB
-  的半成品，超限时按最后到达时间淘汰最旧者（`image_sink.py` 常量）。
+- 每块原始 **8192 字节** → base64 约 10924 字符 → JSON 约 11.2 KB，小于节点 `buffer.out_size=12288` 与 broker `max_packet_size 24576`；host `IMAGE_PAYLOAD_MAX=24576`。
+- 最后一帧不足 8192 B 按实际长度编码；Apollo 深度帧 14918 B 分 2 块（8192 + 6726）。
+- Host 以 `(node_id, image_id)` 为主键缓冲，乱序到达也能按 `seq` 重组；集齐 `count` 块后写盘。
+- 丢弃：retain 消息、非法 `seq`/`count`、坏 base64、`count > MAX_CHUNKS`；未完成帧 10 分钟无新块超时；同时在途最多 64 帧 / 64 MB，超限淘汰最旧。
 
 ## 生产者 API（固件侧）
 
-帧源（未来视频截帧任务）只对接 `image_upload_enqueue()` 一个入口。
 头文件 `firmware/components/image_upload/include/image_upload.h`：
 
 ```c
 void   image_upload_init(void);
 bool   image_upload_enqueue(const char *id, const uint8_t *data, size_t len);
-void   image_upload_prime(void);      // 灌入嵌入式自测图片
+void   image_upload_prime(void);                  // 灌入 flash 内嵌自测图片
 
-image_frame_t *image_upload_pop(void);           // 消费端：非阻塞取帧
+image_frame_t *image_upload_pop(void);
 void   image_upload_release(image_frame_t *frame);
 size_t image_upload_queued(void);
+size_t image_upload_dropped_oldest(void);
+size_t image_upload_alloc_failures(void);
+void   image_upload_clear(void);
 
 typedef struct {
-    char id[33];       // 帧标识 = 重组主键 = 落盘文件名（须带扩展名）
-    uint8_t *data;     // 帧字节：入队拷贝的为堆内存，自测素材直接指向 flash
-    size_t   len;
-    bool     owned;    // 组件内部使用：true 才在 release 时 free(data)
+    char id[33];       // ≤32 字符，[A-Za-z0-9._-]，建议带扩展名
+    uint8_t *data;     // 入队拷贝到堆；自测素材直接指向 flash
+    size_t   len;      // 0 < len ≤ IMAGE_FRAME_MAX（8 MiB）
+    bool     owned;    // 内部使用：release 时是否 free(data)
 } image_frame_t;
 ```
 
-| 约束项 | 取值 / 规则 |
-| --- | --- |
-| `id` | ≤32 字符，仅 `A-Za-z0-9 . _ -`，建议带扩展名（如 `frame-0001.jpg`） |
-| `len` | `0 < len ≤ IMAGE_FRAME_MAX`（8 MiB，自测素材直接引用 flash） |
-| 拷贝语义 | 数据被拷贝入队，调用后可释放入参 buffer |
-| 队列长度 | 5 槽；队满时**丢最旧帧**（视频「最新帧优先」语义） |
-| 线程安全 | 基于 FreeRTOS 队列，任意任务可调用 |
+- 入队时拷贝数据，调用后可释放入参 buffer；队列 1 槽，队满先释放最旧帧再拷贝新帧；基于 FreeRTOS 队列，任意任务可调用。
+- 截帧示例：`if (n > 0) image_upload_enqueue("frame-0001.jpg", jpeg, n);`
+- `image_upload_prime()` 按队列容量轮转灌入 `firmware/figs/` 自测素材（直接引用 flash，不占堆），用于无真实视频源时端到端验证。
+- 仅 `CONFIG_APP_ROLE_MICRO_UAV` 编译 `image_upload` 与 `mqtt_serial` 图片逻辑；L2/L3/root 不携带图片队列与编码缓冲。
 
-### 截帧任务调用示例
-
-```c
-// 拿到一帧 JPEG 后（任意任务上下文）：
-uint8_t jpeg[FRAME_BUF]; size_t n = capture_frame(jpeg);
-if (n > 0) image_upload_enqueue("frame-0001.jpg", jpeg, n);
-```
-
-**自测种子**：`image_upload_prime()` 在节点上线就绪后调用，把 `firmware/figs/`
-内嵌静态图片按 5 张一批轮转灌入队列（素材直接指向 flash，不复制进堆），因此 10 张
-素材都会轮到；没有真实视频源时也能端到端验证上传与落盘。非叶子构建下无内嵌图片，
-该调用为空操作。
-
-## 消费与落盘（Jetson / host）
-
-控制器订阅 `mesh/v1/nodes/+/image`，收到消息交给 `ImageSink` 重组落盘：
+## 消费与落盘
 
 ```
 <image_dir>/<node_id>/<name>
-例：runtime/ugv-root/received/micro-001/fig-001.jpg
+例：runtime/ugv-root/received/micro-001/depth-009446.dpt
+    runtime/ugv-root/received/micro-001/depth-009446.png
+    runtime/ugv-root/received/micro-001/latest.png
 ```
 
-`image_dir` 由配置指定；`node_id` 取自 topic，`name` 取自消息 `name`（缺省用 `image_id`）。
-
-安全校验（图片按不可信字节处理）：
-
-- 文件名只接受 `^[A-Za-z0-9._-]{1,64}$`，杜绝路径穿越（`../` 等被拒）。
-- `node_id` 同样经安全名校验后才作为目录名。
-- 坏 base64、非法 seq/count、retain 消息均静默丢弃。
-
-### 清理与容量上限（磁盘）
-
-落盘不是无限增长：每次写盘后扫描 `image_dir`，总大小超过 `MAX_TOTAL_BYTES`
-（默认 **256 MiB**）时按 mtime 从旧到新删除，刚写入的文件始终保留。同名帧沿用同名
-文件覆盖，不会重复累积。阈值是 `image_sink.py` 模块常量，`ImageSink(max_bytes=...)`
-可在部署侧覆盖；如需按节点/按天保留，可在该目录上另加 cron 清理，互不冲突。
-
-示例人工检查：
-
-```bash
-du -sh runtime/ugv-root/received
-find runtime/ugv-root/received -type f | wc -l
-```
+- `image_dir` 来自配置，`node_id` 取自 topic；文件名与节点名均通过安全名校验（`^[A-Za-z0-9._-]{1,64}$`），拒绝路径穿越。
+- `.dpt` 写盘后由 `depth_render.py` 校验 DPT CRC 并渲染 216×168 RGB PNG，同时原子替换 `latest.png`；非法 DPT 保留原 `.dpt`、跳过渲染并记录 warning。
+- 每次写盘后按总大小清理：超过 `MAX_TOTAL_BYTES=256 MiB` 时按 mtime 从旧到新删除，刚写入文件与 `latest.png` 始终保留；同名文件覆盖不重复累积。
+- 人工检查：`ls -lt runtime/ugv-root/received/micro-001/ | head`、`stat runtime/ugv-root/received/micro-001/latest.png`。
 
 ## 配置与部署
 
-### image_dir
+- `image_dir` 默认值：`config/ugv-root.dev.toml`、`config/ugv.example.toml` 为 `../runtime/ugv-root/received`；`config/ugv.jetson.example.toml` 为 `/var/lib/changan/received`；当前 Jetson 部署为 `<repo>/runtime/ugv-root/received`。
+- ACL：生产者已授权写 `mesh/v1/nodes/<id>/image`，控制器读 `mesh/v1/nodes/+/image`；配置变更后运行 `python tools/provision_mqtt.py`（或 `configure_broker.py`）重生成 `runtime/ugv-root/acl.conf`。
+- 部署：重生成 ACL → 编译烧录叶子固件（`python tools/lab.py --role micro_uav --node-id micro-001 build`，由使用者执行）→ 启动 broker 与 UGV Service，节点上线后自动上传落盘。
 
-| 配置 | image_dir 默认值 |
-| --- | --- |
-| `config/ugv-root.dev.toml` | `../runtime/ugv-root/received` |
-| `config/ugv.example.toml` | `../runtime/ugv-root/received` |
-| `config/ugv.jetson.example.toml` | `/var/lib/changan/received` |
-| 当前 Jetson 部署（`/etc/changan/ugv-root.toml`） | `<repo>/runtime/ugv-root/received` |
+## 内存与吞吐约束
 
-### ACL 授权
+- 队列 1 槽加正在发送的 `image_current`，最多驻留 2 帧（约 30 KB 堆）；队满在拷贝新帧前释放旧帧。
+- MQTT 未就绪时不入队（`offline_skip`）；断线释放当前帧并清队列；初始化前要求最大连续空闲块 ≥24 KB，避免第三方客户端空指针。
+- 静态/出站缓冲：`IMAGE_JSON_MAX=12288`、MQTT `buffer.out_size=12288`、`IMAGE_CHUNK=8192`、图片 QoS0；C6 目标将 mbedTLS IN/OUT content 与 USB-Serial/JTAG TX ring 均降为 8 KiB。
+- Apollo 每秒诊断帧由 `apollo_link_frame_is_diag()` 过滤，不占用上行带宽、不落成 `depth-*.dpt`；实际上行约 1.9–2 帧/s。
+- 每 tick 发一个分块，流式期间 tick 5 ms。统计日志：`IMG_STAT done= queued= drop_oldest= alloc_fail= diag_skip= offline_skip= heap_free= heap_largest=`。
 
-每个节点已授权写 `mesh/v1/nodes/<id>/image`，控制器读 `mesh/v1/nodes/+/image`。部署前
-需从 `config/nodes.json` 重新渲染 `runtime/ugv-root/acl.conf`。
+## 当前验收状态
 
-### 部署步骤
-
-1. 重新生成 ACL：`python tools/provision_mqtt.py`（或 `configure_broker.py`）。
-2. 编译并烧录叶子固件（由使用者执行）：
-   `python tools/lab.py --role micro_uav --node-id micro-001 build`。
-3. 启动 broker 与 UGV Service，叶子入网上线后自动上传自测图片并落盘。
-
-## 改动文件清单
-
-| 文件 | 类型 | 说明 |
-| --- | --- | --- |
-| `firmware/components/image_upload/include/image_upload.h` | 新增 | 帧队列组件头（生产者/消费者 API） |
-| `firmware/components/image_upload/image_upload.c` | 新增 | FreeRTOS 队列实现，5 槽丢最旧 |
-| `firmware/components/image_upload/CMakeLists.txt` | 新增 | 嵌入 figs + 生成 image_assets.gen.h |
-| `firmware/components/mqtt_serial/mqtt_serial.c` | 修改 | 消费端分块上传、base64、init/prime |
-| `firmware/components/mqtt_serial/CMakeLists.txt` | 修改 | 依赖加入 image_upload |
-| `firmware/figs/*.jpg` | 新增 | 3 张 4000–5000px 自测图片（约 1.5–2.5 MiB/张，合计约 5.8 MiB） |
-| `host/src/changan_ugv/nodes/image_sink.py` | 新增 | 分块重组 + 落盘 + 安全校验 + 容量/内存上限 |
-| `host/src/changan_ugv/nodes/controller.py` | 修改 | 订阅 image 主题并转发 |
-| `host/src/changan_ugv/service/server.py` | 修改 | 注入 ImageSink(image_dir) |
-| `host/src/changan_ugv/config.py` | 修改 | 新增 image_dir 路径 |
-| `host/src/changan_ugv/nodes/inventory.py` | 修改 | ACL 增加 image 主题 |
-| `host/tests/test_image_upload.py` | 新增 | 9 项单测（重组/安全/清理） |
-| `config/*.toml` | 修改 | `[paths]` 增加 image_dir |
-| `changan-runtime/acl.conf` | 重生成 | image 主题授权 |
-
-## 约束与注意
-
-- **已验证链路**：`ugv`（L2 叶子）固件已在 ESP-IDF 6.1 下编译、烧录并端到端验证：
-  `image_upload_prime()` 发出 3 张内嵌图，Jetson 侧落盘字节与 `firmware/figs/` SHA256 一致。
-  自测嵌图对 `ugv` 与 `micro_uav` 角色均启用。
-- **内存预算**：队列 5 帧（满载丢弃最旧帧）。自测素材在 flash 中直接引用、不占堆；
-  运行时入队的自有帧按 `IMAGE_FRAME_MAX`（64 KiB）在堆上分配，分配失败即丢弃，
-  不会把堆吃穿。
-- **吞吐**：每 tick 发一个 base64 分块，`IMAGE_CHUNK` 8 KiB（编码后约 10.9 KB，
-  低于 broker `max_packet_size` 16384）；流式期间 tick 缩短到 20 ms。实测单张
-  44–53 KiB 图 0.22–1.4 s（多数 0.3–0.4 s），5 张一批约 2.7 s，约 80–110 KB/s。
-  长期平均受自测产出节奏限制（每 10 s 一批 5 张）。
-
-## 后续
-
-- 接入真实视频截帧：截帧任务调用 `image_upload_enqueue()` 即可。
-- 统一帧 `id` 命名规范（含扩展名、时间戳/序号）。
-- 按需提升上行速率以满足视频帧频。
+- 端到端深度链路已跑通：`VL53L9 → Apollo → micro-001 → uav-001 → ugv-001 → ugv-root → 本地 WSL 主机`；主机持续生成 `.dpt`、同名 `.png` 和 `latest.png`，约 2 帧/s，`/api/v1/health` 为 `broker_connected=true`。
+- 30 分钟长稳：无复位/panic/OOM/串口错误，健康检查 60/60；C6 `heap_min=21576`、`queued_max=1`、`drop_oldest=0`、`alloc_fail=0`、`bad_len=0`、`bad_crc=0`；`IMG_DONE bytes=14918 chunks=2` 典型 14–20 ms；主机新增 3476 对文件（约 1.93 帧/s），观察结束时 3814 对（75.9 MB），`latest.png` 最大陈旧 0.62 s。
+- 全量 host 测试 255 项通过（激活 ESP-IDF 6.1、绕过本机代理）。
+- 剩余边界：MIPI CSI/D-PHY 受不能修改硬件约束未打通，继续使用 I²C 回读约 2 帧/s 路径；断线/重启丢在途帧已确认属正常行为；可选参数 `CAB_DIST_SCALE` 与 `CAB_ALGO_SCALE.amb_att` 待后续核对。
+- 后续扩展：接入真实视频截帧（调用 `image_upload_enqueue()`）、统一帧 `id` 命名规范、按需提升上行速率。
 
 本文档随代码同步维护；接口字段以 `image_upload.h` 与 `image_sink.py` 为准。

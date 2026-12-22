@@ -18,6 +18,8 @@ import re
 import time
 from pathlib import Path
 
+from changan_ugv.nodes.depth_render import render_depth_png
+
 LOG = logging.getLogger(__name__)
 
 _SAFE_NAME = re.compile(r'^[A-Za-z0-9._-]{1,64}$')
@@ -95,19 +97,35 @@ class ImageSink:
 
     def _save(self, node_id, name, blob):
         target_dir = self.directory / self._safe(node_id, 'unknown')
+        protected = set()
         try:
             target_dir.mkdir(parents=True, exist_ok=True)
             target = target_dir / name
             target.write_bytes(blob)
+            protected.add(target)
             LOG.info('Saved image node=%s file=%s bytes=%d', node_id, target.name, len(blob))
         except OSError as exc:
             LOG.warning('Failed to save image node=%s: %s', node_id, exc)
             return
-        self._prune(target)
+        if target.suffix.lower() == '.dpt':
+            try:
+                png = render_depth_png(blob)
+                png_path = target.with_suffix('.png')
+                png_path.write_bytes(png)
+                latest = target_dir / 'latest.png'
+                temp = target_dir / '.latest.png.tmp'
+                temp.write_bytes(png)
+                temp.replace(latest)
+                protected.update((png_path, latest))
+            except Exception as exc:
+                LOG.warning('Failed to render depth image node=%s file=%s: %s', node_id, target.name, exc)
+        self._prune(protected)
 
     def _prune(self, keep):
         if self.max_bytes is None or self.max_bytes <= 0:
             return
+        if not isinstance(keep, (set, frozenset)):
+            keep = {keep}
         files = []
         try:
             node_dirs = [p for p in self.directory.iterdir() if p.is_dir()]
@@ -132,7 +150,7 @@ class ImageSink:
         for _, path, size in sorted(entries):
             if total <= self.max_bytes:
                 break
-            if path == keep:
+            if path in keep or path.name == 'latest.png':
                 continue
             try:
                 path.unlink()

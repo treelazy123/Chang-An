@@ -1,6 +1,7 @@
-# ESP32-S31 root gateway: CherryUSB CDC-ACM on the USB-OTG High-Speed port.
-# The S31 module carries 16 MiB flash (verified via `esptool flash-id`); the IDF
-# default 2 MiB rejects the shared 8 MiB partition table.
+# ESP32-S31 high-speed builds: root gateway, or L2 ugv relay in a mixed tree.
+# CherryUSB CDC-ACM is only installed by the root tunnel; on the L2 ugv the
+# component is linked but idle. The S31 module carries 16 MiB flash (verified
+# via `esptool flash-id`); the IDF default 2 MiB rejects the shared 8 MiB table.
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_CHERRYUSB=y
 CONFIG_CHERRYUSB_DEVICE=y

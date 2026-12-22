@@ -6,8 +6,17 @@
 | --- | --- |
 | [changan-car-terminal](changan-car-terminal/) | 独立 HTTP/WebSocket 车机终端、节点管理 GUI 与任务交互 CLI |
 | [changan-mesh-system](changan-mesh-system/) | ESP32-C6 / ESP-IDF 固件、Mesh 网络与 UGV 主机服务 |
+| [apollo-camera](apollo-camera/) | Apollo (STM32N6) 深度图采集端，L9 → Apollo → C6 传输链路 |
 
 两个项目分别管理 Python 环境和依赖，请进入对应子目录，按照各自 README 执行。
+
+`apollo-camera` 是独立的 STM32N6 采集端（VL53L9 → Apollo → C6 深度图链路），代码取自已验证的
+`apollo-power-deck`。其 C6 接收端已融合进 mesh 固件：SPI 从机接收组件
+[`changan-mesh-system/firmware/components/apollo_link/`](changan-mesh-system/firmware/components/apollo_link/)，
+把 Apollo 帧直接入队到 micro_uav 的图片上传路径（`CONFIG_APP_APOLLO_CAMERA`）。
+当前采集端已通过 L9 控制接口 I²C 读回深度帧打通端到端链路（400kHz 约 2 fps）；
+MIPI CSI/D-PHY 零 HS 的排查结论、已确认事实与验证流程见
+[`apollo-camera/docs/l9-apollo-c6-link-status.md`](apollo-camera/docs/l9-apollo-c6-link-status.md)。
 
 当前拓扑为 ugv-root（第1层）→ ugv（第2层）→ uav（第3层）→ micro_uav（第4层）。
 Jetson 根节点主机运行 UGV Service、Mosquitto 和 USB 桥接。车机通过 HTTP/WebSocket 访问后台，远程车机使用显式配置的受信局域网地址。节点控制与状态使用 MQTT/TLS，经根板 USB 隧道接入。

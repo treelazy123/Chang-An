@@ -2245,7 +2245,7 @@
     },
     {
       "path": "components/mqtt/mqtt_client.c",
-      "sha256": "32d7c8227fad9b4766f9416ce4c83a775eed0a0faff3a1ca528cb0e7c3185032"
+      "sha256": "5f4dc00f3a1944c4fefd48b82cf3178f785667c57fbd02a5aabd9160a302a8f3"
     },
     {
       "path": "components/mqtt/pyproject.toml",

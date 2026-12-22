@@ -91,7 +91,17 @@ menu "Changan UGV root mesh"
         default 0
         range 0 3600
         help
-            Leaf builds that embed firmware/figs assets re-enqueue all of them
-            every N seconds to exercise the upload path continuously. Zero
-            keeps the one-shot seed on first MQTT readiness.
+            The micro_uav leaf embeds firmware/figs assets and re-enqueues all
+            of them every N seconds to exercise the upload path continuously.
+            Zero keeps the one-shot seed on first MQTT readiness. Other roles
+            compile no image code at all. Ignored when APP_APOLLO_CAMERA is on.
+    config APP_APOLLO_CAMERA
+        bool "Receive Apollo depth frames over SPI and upload them"
+        depends on APP_ROLE_MICRO_UAV
+        default y
+        help
+            The L4 micro_uav leaf receives DPT format 3 depth frames from the
+            Apollo STM32N6 over SPI (SCK=GPIO6, MOSI=GPIO7, active-low CS=GPIO4)
+            and enqueues them on the image upload path, replacing the embedded
+            figs self-test source. Disable to fall back to the figs self-test.
 endmenu

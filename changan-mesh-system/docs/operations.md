@@ -12,6 +12,8 @@ uv run --locked python tools/configure_broker.py --inventory config/nodes.json -
 ```
 
 切换前由用户正常退出占用同一身份、端口或COM口的实例。下列程序分别启动，不重复启动。
+WSL/Linux 本机可改用 `tools/START-JETSON.sh` 按固定顺序一键拉起三件套（含 S31 根 OTG
+口自动探测与 usbipd 挂载），终端用 `tools/START-TERMINAL.sh`；参数见[通用启动方案](startup.md)。
 
 ## 根节点主机
 

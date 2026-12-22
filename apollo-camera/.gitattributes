@@ -1,0 +1,46 @@
+# =====================================================================
+# Apollo_base (STM32N6) — 文件属性规则
+# 目的：把换行符/二进制判定从"每人本地 core.autocrlf 说了算"
+#       改成"仓库说了算"，并禁止 git 对固件镜像做任何字节转换或逐行合并
+# 规则优先级：同一文件内后面命中的覆盖前面；子目录里更近的 .gitattributes 覆盖上层
+# =====================================================================
+
+# 默认：由 git 判断是否文本，索引统一存 LF，工作区统一 LF
+* text=auto eol=lf
+
+# ---------- 源码与工程文件：显式钉住，便于以后加例外时看清边界 ----------
+*.c text eol=lf
+*.h text eol=lf
+*.s text eol=lf
+*.S text eol=lf
+*.ld text eol=lf
+*.ioc text eol=lf
+*.mxproject text eol=lf
+*.project text eol=lf
+*.cproject text eol=lf
+*.prefs text eol=lf
+*.xml text eol=lf
+*.mk text eol=lf
+makefile text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+
+# ---------- 二进制：等价于 -text -diff -merge ----------
+# 实测：无 0x00 的镜像在 autocrlf=true 下会在 add 时被改字节（1064 -> 864），
+# 故此处显式赎回，禁止任何换行转换与逐行合并
+*.elf binary
+*.axf binary
+*.bin binary
+*.hex binary
+*.map binary
+*.o binary
+*.a binary
+*.zip binary
+*.gz binary
+*.png binary
+*.jpg binary
+*.pdf binary
+
+# 本次源码快照保留原始换行，以便与 source-manifest.json 逐字节核对。
+# 保留上面的二进制 diff/merge 限制，仅覆盖文本换行转换规则。
+* -text !eol

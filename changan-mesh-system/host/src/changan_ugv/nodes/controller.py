@@ -17,7 +17,7 @@ from changan_ugv.tasks.workflows import WORKFLOW_ROLES, MODE
 NODES = clients(load_inventory())
 OPERATIONS = ('ping', 'status', 'echo', 'parent')
 # Base64 image chunks are several KiB; everything else stays on the small frame bound.
-IMAGE_PAYLOAD_MAX = 16384
+IMAGE_PAYLOAD_MAX = 24576
 class BrokerTLSContext(ssl.SSLContext):
     """Connect to loopback while verifying the fixed broker service identity."""
     def __new__(cls, protocol=ssl.PROTOCOL_TLS_CLIENT, *, server_name='ugv-broker.lab'):

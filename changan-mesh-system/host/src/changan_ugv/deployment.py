@@ -22,5 +22,5 @@ def render_broker_config(*, ca_file,server_cert,server_key,acl_file,listeners=((
         rows += ['allow_anonymous false','require_certificate true','use_identity_as_username true',
                  'use_username_as_clientid true','tls_version tlsv1.2',
                  'ciphers ECDHE-ECDSA-AES128-SHA256',*paths]
-    rows += ['max_packet_size 16384','persistence false','log_type error','log_type warning','log_type notice']
+    rows += ['max_packet_size 24576','persistence false','log_type error','log_type warning','log_type notice']
     return '\n'.join(rows)+'\n'

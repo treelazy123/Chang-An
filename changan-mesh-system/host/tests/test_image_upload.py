@@ -1,9 +1,12 @@
 """ImageSink reassembly, filename safety, retention bounds, and ACL image topic."""
 import base64
 import os
+import struct
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
+from changan_ugv.nodes.depth_render import decode_depth_frame, render_depth_png
 from changan_ugv.nodes.image_sink import ImageSink
 from changan_ugv.nodes.inventory import defaults, render_acl
 
@@ -12,6 +15,17 @@ def chunk(node_id, image_id, seq, count, data, name=None):
     return dict(v=1, type='image', node_id=node_id, image_id=image_id,
                 name=name or image_id, seq=seq, count=count,
                 data=base64.b64encode(data).decode('ascii'))
+
+
+def dpt_frame(sequence=1):
+    payload = bytearray(14900)
+    values = [((i * 37) % 0x7FFF) for i in range(2268)]
+    values[0] = 0
+    struct.pack_into('<2268H', payload, 0, *values)
+    struct.pack_into('<H', payload, 14800 + 58, 2 << 6)
+    header = bytes((1, 3)) + struct.pack('<III', sequence, 123456, 14900)
+    body = header + bytes(payload)
+    return body + struct.pack('<I', zlib.crc32(body) & 0xFFFFFFFF)
 
 
 class ImageSinkTests(unittest.TestCase):
@@ -28,6 +42,25 @@ class ImageSinkTests(unittest.TestCase):
             self.sink.consume('micro-001', chunk('micro-001', 'fig-001.jpg', i, count, raw[i * step:(i + 1) * step]))
         target = Path(self.temp.name) / 'micro-001' / 'fig-001.jpg'
         self.assertEqual(target.read_bytes(), raw)
+
+    def test_renders_depth_png_and_latest_alias(self):
+        raw = dpt_frame(7)
+        self.sink.consume('micro-001', chunk('micro-001', 'depth-000007.dpt', 0, 1, raw))
+        directory = Path(self.temp.name) / 'micro-001'
+        self.assertEqual((directory / 'depth-000007.dpt').read_bytes(), raw)
+        png = (directory / 'depth-000007.png').read_bytes()
+        self.assertEqual(png[:8], b'\x89PNG\r\n\x1a\n')
+        self.assertEqual(struct.unpack('>II', png[16:24]), (216, 168))
+        self.assertEqual((directory / 'latest.png').read_bytes(), png)
+        self.assertFalse((directory / '.latest.png.tmp').exists())
+
+    def test_invalid_depth_frame_keeps_raw_without_png(self):
+        raw = b'not-a-dpt-frame'
+        self.sink.consume('micro-001', chunk('micro-001', 'depth-bad.dpt', 0, 1, raw))
+        directory = Path(self.temp.name) / 'micro-001'
+        self.assertEqual((directory / 'depth-bad.dpt').read_bytes(), raw)
+        self.assertFalse((directory / 'depth-bad.png').exists())
+        self.assertFalse((directory / 'latest.png').exists())
 
     def test_out_of_order_chunks_reassemble(self):
         raw = b'hello world'
@@ -78,6 +111,24 @@ class ImageSinkTests(unittest.TestCase):
         sink.consume('micro-001', chunk('micro-001', 'second.jpg', 0, 2, b'b'))
         self.assertNotIn(('micro-001', 'first.jpg'), sink.pending)
         self.assertIn(('micro-001', 'second.jpg'), sink.pending)
+
+
+class DepthRenderTests(unittest.TestCase):
+    def test_decodes_and_renders_png(self):
+        raw = dpt_frame(9)
+        sequence, width, height, distance = decode_depth_frame(raw)
+        self.assertEqual((sequence, width, height), (9, 54, 42))
+        self.assertEqual(len(distance), 2268)
+        self.assertEqual(distance[0], 0)
+        png = render_depth_png(raw)
+        self.assertTrue(png.startswith(b'\x89PNG\r\n\x1a\n'))
+        self.assertEqual(struct.unpack('>II', png[16:24]), (216, 168))
+
+    def test_rejects_bad_crc(self):
+        raw = bytearray(dpt_frame(1))
+        raw[-1] ^= 0xFF
+        with self.assertRaises(ValueError):
+            decode_depth_frame(bytes(raw))
 
 
 class ImageACLTests(unittest.TestCase):
