@@ -3,3 +3,4 @@
 **/build/
 **/__pycache__/
 /esp32c6-ble-wifi-switch/results/
+/esp32c6-ble-wifi-coexist/results/

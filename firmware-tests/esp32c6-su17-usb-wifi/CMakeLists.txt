@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22)
+set(IDF_TARGET esp32c6 CACHE STRING "SU17 USB to Wi-Fi bridge")
+set(COMPONENTS main)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(su17_usb_wifi)

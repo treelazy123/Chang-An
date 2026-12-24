@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+set(IDF_TARGET esp32c6 CACHE STRING "Relay test target")
+set(COMPONENTS main)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(su17_lq_probe)
+if(NOT IDF_TARGET STREQUAL "esp32c6")
+    message(FATAL_ERROR "ESP32-C6 only")
+endif()

@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SU17 · 链路历史</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1016;--panel:#121923;--line:#273241;--ink:#ebf1f9;--muted:#9dadbe;--blue:#65b8ff;--green:#52dfbc;--gold:#ffb861}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Microsoft YaHei UI","PingFang SC",sans-serif}
+main{width:min(1440px,94%);margin:0 auto;padding:24px 0}
+header,.row,form,.keys{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,.row{justify-content:space-between}h1,h2,p{margin:0}h1{font-size:20px}h2{font-size:15px}
+h1 b{font:700 23px "Segoe UI",sans-serif;letter-spacing:1px;color:var(--green);margin-right:12px}
+small,footer,label,#range,#sample{font-size:13px;color:var(--muted)}
+#status{font-size:13px;color:var(--green)}#status.warn{color:var(--gold)}
+form{margin:22px 0 12px;gap:8px}select,button,input,a{font:inherit;font-size:13px;padding:8px 12px;min-height:36px;background:var(--panel);border:1px solid #344459;border-radius:6px;color:var(--ink)}
+button,select,a{cursor:pointer}button:hover,select:hover,input:hover{border-color:var(--blue)}
+a{margin-left:auto;text-decoration:none;background:var(--green);border-color:var(--green);color:#09211b;font-weight:600}
+a:hover{filter:brightness(1.08)}a:not([href]){opacity:.5;pointer-events:none}
+#custom{display:flex;align-items:center;gap:8px;flex-wrap:wrap}[hidden]{display:none!important}
+.cards,.charts{display:grid;gap:14px;margin:16px 0}.cards{grid-template-columns:repeat(4,1fr)}.charts{grid-template-columns:repeat(2,minmax(0,1fr))}
+article,.cards div{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 20px}
+.cards b{display:block;font:500 clamp(21px,2.1vw,30px)/1.3 Consolas,monospace;margin-top:6px}
+.keys{font-size:12px}.keys span:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:5px}
+canvas{width:100%;height:195px;display:block;margin-top:8px;cursor:crosshair}
+#sample{min-height:22px;line-height:1.7;font-variant-numeric:tabular-nums}
+footer{line-height:1.9}#empty{text-align:center;color:var(--muted);padding:38px 0}
+@media(max-width:860px){.charts{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}.cards div{padding:12px}}
+@media(max-width:460px){.cards,.charts{gap:8px}article{padding:12px}a{margin-left:0}canvas{height:160px}.keys{gap:8px}}
+</style>
+<main>
+<header><h1><b>SU17</b>链路历史</h1><span id="status" role="status">正在读取记录…</span></header>
+<form id="filter">
+<select id="period" aria-label="查看时段">
+<option value="60">最近 1 分钟</option><option value="900" selected>最近 15 分钟</option>
+<option value="3600">最近 1 小时</option><option value="21600">最近 6 小时</option>
+<option value="86400">最近 24 小时</option><option value="all">全部保留记录</option><option value="custom">自定义时间</option>
+</select>
+<div id="custom" hidden>
+<label>从 <input type="datetime-local" id="start" step="1"></label>
+<label>到 <input type="datetime-local" id="end" step="1"></label>
+</div>
+<button type="submit" id="show">刷新</button>
+<span id="range"></span>
+<a id="csv" download>导出 CSV ↓</a>
+</form>
+<div class="cards">
+<div><small>采样数</small><b id="n">—</b></div>
+<div><small>C6 在线占比</small><b id="online">—</b></div>
+<div><small>视频在线占比</small><b id="live">—</b></div>
+<div><small>最高残余丢包率</small><b id="peak">—</b></div>
+</div>
+<p id="sample"></p>
+<article id="empty" hidden>该时段没有采样记录</article>
+<div class="charts" id="charts"></div>
+<footer>每秒保存一次面板数据，时间按电脑本地时区显示。在线占比按已采样秒数计算。<span id="step"></span><br>丢包率和速率采用约 5 秒滚动窗口。缺少测量值时曲线留空，CSV 保留逐秒数据。仅保存链路指标，不保存视频。</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id), put=(id,s)=>$(id).textContent=s
+const blue='#65b8ff', green='#52dfbc', gold='#ffb861'
+const graphs=[
+  ['往返时间','ms',[['c6','C6',blue],['su17','SU17',green]]],
+  ['视频丢包率','%',[['loss','原始',gold],['residual','残余',green]]],
+  ['接收速率','Mbps',[['wire','UDP',blue],['bitrate','有效视频',green]]],
+  ['信号强度','dBm',[['rssi','C6 RSSI',gold]]]
+]
+const fmt=(v,d=1,u='')=>Number.isFinite(v)?v.toFixed(d)+u:'—'
+const local=t=>{const d=new Date(t*1000);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,19)}
+const stamp=t=>local(t).slice(5).replace('T',' ')
+const hint='在任意曲线上移动指针，可同时查看该时刻的各项指标。'
+let data=null, left=0, right=0, request=0, selected=null
+for(const [title,unit,keys] of graphs){
+  const box=document.createElement('article')
+  box.innerHTML='<div class="row"><h2>'+title+' <small>'+unit+'</small></h2><div class="keys">'+
+    keys.map(([,name,color])=>'<span style="color:'+color+'">'+name+'</span>').join('')+
+    '</div></div><canvas aria-label="'+title+'"></canvas>'
+  $('charts').append(box)
+  const c=box.querySelector('canvas')
+  c.onpointermove=ev=>{
+    if(!data||!data.points.length)return
+    const pos=(ev.clientX-c.getBoundingClientRect().left-48)/(c.clientWidth-58)
+    const t=left+Math.max(0,Math.min(1,pos))*(right-left)
+    const p=data.points.reduce((a,b)=>Math.abs(t-b.first)<Math.abs(t-a.first)?b:a)
+    selected=Math.abs(p.first-t)<=Math.max(data.step,(right-left)/(c.clientWidth-58))?p:null
+    put('sample',selected?stamp(p.first)+(p.last>p.first?' – '+stamp(p.last):'')+'　'+
+      ({normal:'正常传输',fec:'FEC',arq:'ARQ',mixed:'多种模式',legacy:'原始 TS'}[p.mode]||'')+'　'+
+      graphs.flatMap(([,u,keys])=>keys.map(([k,name])=>name+' '+fmt(p[k],u==='%'?2:1,' '+u))).join('　'):stamp(t)+'　无采样')
+    draw()
+  }
+  c.onpointerleave=()=>{selected=null;put('sample',hint);draw()}
+}
+function draw(){
+  if(!data||!data.points.length)return
+  document.querySelectorAll('canvas').forEach((c,index)=>{
+    const [,unit,keys]=graphs[index],w=c.clientWidth,h=c.clientHeight,dpr=devicePixelRatio||1
+    const ctx=c.getContext('2d')
+    c.width=w*dpr;c.height=h*dpr;ctx.scale(dpr,dpr)
+    const values=data.points.flatMap(p=>keys.map(([k])=>p[k])).filter(Number.isFinite)
+    const signal=unit==='dBm'
+    const low=signal?Math.floor(Math.min(-70,...values)/10)*10:0
+    const high=signal?Math.ceil(Math.max(-30,...values)/10)*10:Math.max(1,Math.ceil(Math.max(0,...values)*1.08))
+    const x=t=>48+(w-58)*(t-left)/(right-left),y=v=>12+(h-40)*(high-v)/(high-low)
+    ctx.font='11px Consolas,monospace';ctx.fillStyle='#9dadbe';ctx.lineWidth=1
+    function line(x1,y1,x2,y2,color){
+      ctx.strokeStyle=color;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke()
+    }
+    for(let i=0;i<=4;i++){
+      const v=low+(high-low)*i/4
+      ctx.textAlign='right';ctx.fillText(String(+v.toFixed(2)),40,y(v)+4)
+      line(48,y(v),w-10,y(v),'#273241')
+    }
+    const ticks=w<460?2:4
+    for(let i=0;i<=ticks;i++){
+      const t=left+(right-left)*i/ticks
+      ctx.textAlign=i===0?'left':i===ticks?'right':'center'
+      ctx.fillText(right-left>=86400?stamp(t).slice(0,11):stamp(t).slice(-8),x(t),h-5)
+    }
+    if(!values.length){ctx.textAlign='center';ctx.fillText('暂无有效读数',w/2,h/2);return}
+    if(selected)line(x(selected.first),12,x(selected.first),h-28,'#697e98')
+    keys.forEach(([key,,color],i)=>{
+      ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=1.8;ctx.beginPath()
+      let prev=null
+      for(const p of data.points){
+        if(!Number.isFinite(p[key])){prev=null;continue}
+        const px=x(p.first),py=y(p[key])
+        if(!prev||p.first-prev.last>1){ctx.moveTo(px,py);ctx.fillRect(px-1.2,py-1.2,2.4,2.4)}
+        else ctx.lineTo(px,py)
+        if(p===selected)ctx.fillRect(px-3,py-3,6,6)
+        prev=p
+      }
+      ctx.setLineDash(i===1?[5,3]:[]);ctx.stroke();ctx.setLineDash([])
+    })
+  })
+}
+function status(msg,warn=false){put('status',msg);$('status').classList.toggle('warn',warn)}
+function render(d){
+  data=d;selected=null
+  const pts=d.points, sum=k=>pts.reduce((a,p)=>a+p[k],0), n=sum('n')
+  document.querySelectorAll('.keys').forEach((box,i)=>{
+    graphs[i][2].forEach(([key,name],j)=>{
+      box.children[j].textContent=name+(pts.some(p=>Number.isFinite(p[key]))?'':' 暂无读数')
+    })
+  })
+  const failed=d.failed||!d.saved||d.now-d.saved>4
+  status((failed?'记录异常':d.skipped?'缺少 '+d.skipped+' 条采样':'本地记录中')+' · 保留 '+d.hours+' 小时',failed||d.skipped)
+  put('n',n.toLocaleString());for(const k of ['online','live'])put(k,fmt(sum(k)*100/n,1,'%'))
+  put('peak',fmt(Math.max(...pts.map(p=>p.residual).filter(Number.isFinite)),2,'%'))
+  $('empty').hidden=!!n;$('charts').hidden=!n
+  $('csv').removeAttribute('href')
+  put('step','每个图点对应 '+d.step+' 秒，显示 RTT 和丢包率峰值、最低信号强度及平均速率。')
+  put('range',stamp(d.start)+' – '+stamp(d.end))
+  put('sample',n?hint:'')
+  if(!n)return
+  $('csv').href='/history.csv?start='+d.start+'&end='+d.end
+  left=pts[0].first;right=Math.max(left+1,pts[pts.length-1].last)
+  draw()
+}
+async function load(){
+  const id=++request, period=$('period').value, query=new URLSearchParams()
+  if(period==='custom'){
+    const start=Date.parse($('start').value)/1000,end=Date.parse($('end').value)/1000
+    if(!Number.isFinite(start)||!Number.isFinite(end)||start>end){status('请检查起止时间',true);return}
+    query.set('start',Math.floor(start));query.set('end',Math.floor(end))
+  }else if(period!=='all')query.set('start',Math.floor(Date.now()/1000)-Number(period)+1)
+  try{
+    const r=await fetch('/history.json?'+query,{signal:AbortSignal.timeout(8000)})
+    if(id!==request)return
+    if(!r.ok)throw Error(r.status===400?'所选时段超出保留范围':'无法读取记录，请检查接收程序')
+    const result=await r.json()
+    if(id===request)render(result)
+  }catch(e){if(id===request){status(e.message,true);$('csv').removeAttribute('href')}}
+}
+$('period').onchange=()=>{
+  const custom=$('period').value==='custom'
+  $('custom').hidden=!custom;put('show',custom?'查询':'刷新')
+  if(custom){
+    ++request
+    const now=Math.floor(Date.now()/1000)
+    $('start').value=local(data?.start??now-900);$('end').value=local(data?.end??now)
+  }else load()
+}
+$('filter').onsubmit=e=>{e.preventDefault();load()}
+window.onresize=draw
+setInterval(()=>{if(!document.hidden&&!selected&&$('period').value!=='custom')load()},5000)
+load()
+</script>
+</html>

@@ -1,0 +1,25 @@
+menu "BLE/Wi-Fi coexistence test"
+
+    choice COEX_TEST_RADIOS
+        prompt "Radios started at boot"
+        default COEX_TEST_BOTH
+
+        config COEX_TEST_BOTH
+            bool "BLE and Wi-Fi"
+        config COEX_TEST_BLE_ONLY
+            bool "BLE only"
+        config COEX_TEST_WIFI_ONLY
+            bool "Wi-Fi only"
+    endchoice
+
+    config COEX_TEST_WIFI_CHANNEL
+        int "SoftAP channel"
+        range 1 11
+        default 6
+
+    config COEX_TEST_BLE_BURST
+        int "Maximum BLE notifications per RTOS tick"
+        range 1 8
+        default 4
+
+endmenu

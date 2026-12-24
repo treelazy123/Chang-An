@@ -1,0 +1,16 @@
+menu "SU17 S31 access point"
+    config SU17_SSID
+        string "2.4 GHz AP SSID"
+        default ""
+    config SU17_PASSWORD
+        string "WPA2 passphrase (8-63 ASCII bytes)"
+        default ""
+    config SU17_PORT
+        int "UDP video port"
+        range 1 65534
+        default 5600
+    config S31_CHANNEL
+        int "2.4 GHz channel"
+        range 1 11
+        default 6
+endmenu
