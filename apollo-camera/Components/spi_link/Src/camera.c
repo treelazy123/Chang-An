@@ -15,9 +15,9 @@
 #define STRIDE 832U
 #define TILE_ROWS 18U
 #define TILE_COUNT ((HEIGHT + TILE_ROWS - 1U) / TILE_ROWS)
-/* No MISO on Power Deck. Allow USB to drain a 20 KiB base64 dump. */
-#ifndef CAMERA_TILE_INTERVAL_MS
-#define CAMERA_TILE_INTERVAL_MS 300U
+/* No MISO on Power Deck. Leave time for C6 USB output between tiles. */
+#ifndef CAMERA_TILE_PERIOD_MS
+#define CAMERA_TILE_PERIOD_MS 30U
 #endif
 _Static_assert(4U + WIDTH * TILE_ROWS <= DPT_PAYLOAD_SIZE, "tile too large");
 _Static_assert(STRIDE == ((WIDTH + 31U) & ~31U), "Pipe1 pitch mismatch");
@@ -71,6 +71,9 @@ static void report_error(uint8_t stage, int32_t code)
 static int send_image(void)
 {
     for (unsigned i = 0; i < TILE_COUNT; ++i) {
+#ifndef CAMERA_TILE_INTERVAL_MS
+        uint32_t start = osKernelGetTickCount();
+#endif
         const unsigned first = i * TILE_ROWS;
         const unsigned left = HEIGHT - first;
         const unsigned rows = left < TILE_ROWS ? left : TILE_ROWS;
@@ -83,7 +86,16 @@ static int send_image(void)
         }
         int rc = frame_stream_send(&stream, payload, sizeof(payload), &meta);
         if (rc) return rc;
+#ifdef CAMERA_TILE_INTERVAL_MS
+        /* Preserve the legacy post-transfer delay override. */
         osDelay((CAMERA_TILE_INTERVAL_MS * osKernelGetTickFreq() + 999U) / 1000U);
+#else
+        /* Count encoding and blocking SPI time toward the period. Never
+         * burst to catch up if a transfer exceeds its budget. */
+        uint32_t period = (CAMERA_TILE_PERIOD_MS * osKernelGetTickFreq() + 999U) / 1000U;
+        uint32_t elapsed = osKernelGetTickCount() - start;
+        osDelay(elapsed < period ? period - elapsed : 1U);
+#endif
     }
     return 0;
 }

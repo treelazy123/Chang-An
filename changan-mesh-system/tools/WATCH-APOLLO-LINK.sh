@@ -121,6 +121,8 @@ class LinkMonitor:
         self.fd = None
         self.open_error = "未找到 Espressif USB JTAG 串口"
         self.buf = b""
+        self.binary = bytearray()
+        self.binary_errors = 0
         self.last_rx = 0.0
         self.connected_at = 0.0
         self.ready = False
@@ -202,6 +204,7 @@ class LinkMonitor:
             self.open_error = f"{type(exc).__name__}: {exc}"
 
     def close(self):
+        self.binary.clear()
         self.tile_key = None
         self.saved_last_seq = None
         self.tiles.clear()
@@ -238,10 +241,42 @@ class LinkMonitor:
             self.close()
             return
         self.last_rx = time.time()
-        self.buf += data
-        while b"\n" in self.buf:
-            raw, self.buf = self.buf.split(b"\n", 1)
-            self.handle_line(raw.decode("utf-8", "replace"))
+        self.feed_usb(data)
+
+    def feed_usb(self, data):
+        records = (self.buf + data).split(b"\n")
+        self.buf = records.pop()
+        if len(self.buf) > 8192:
+            self.buf = b""
+            self.binary.clear()
+            self.binary_errors += 1
+        for raw in records:
+            if raw.startswith(b"\0Y5"):
+                self.feed_binary(raw)
+            elif raw:
+                self.handle_line(raw.decode("utf-8", "replace"))
+
+    def feed_binary(self, raw):
+        # USB records share the console with ordinary log lines.
+        index = raw[3] - 0x40 if len(raw) >= 4 else -1
+        if index == 0 and self.binary:
+            self.binary_errors += 1
+            self.binary.clear()
+        part = raw[4:].replace(b"\x1b*", b"\n").replace(b"\x1b;", b"\x1b")
+        remaining = dpt.DPT_FRAME_BYTES - len(self.binary)
+        if index * 512 != len(self.binary) or len(part) != min(512, remaining):
+            if self.binary or index == 0:
+                self.binary_errors += 1
+            self.binary.clear()
+            return
+        self.binary.extend(part)
+        if len(self.binary) == dpt.DPT_FRAME_BYTES:
+            packet = bytes(self.binary)
+            self.binary.clear()
+            if packet[1] != TILE_FORMAT or zlib.crc32(packet[:-4]) != int.from_bytes(packet[-4:], "little"):
+                self.binary_errors += 1
+                return
+            self.accept_packet(packet, time.time(), binary=True)
 
     def handle_line(self, raw_line):
         line = ANSI_RE.sub("", raw_line).rstrip("\r\n")
@@ -348,12 +383,12 @@ class LinkMonitor:
                     self.latest_error = "DPT_B64 解析失败"
             return
 
-    def accept_packet(self, data, now):
+    def accept_packet(self, data, now, binary=False):
         info = decode_latest(data)
         if info.get("error"):
             self.latest_error = info["error"]
             return
-        if info["sequence"] != self.dpt_seq:
+        if not binary and info["sequence"] != self.dpt_seq:
             self.latest_error = "串口与 SPI 帧号不一致"
             return
         self.latest_error = None
@@ -375,10 +410,10 @@ class LinkMonitor:
             info["y8"] = b"".join(self.tiles[i] for i in range(TILE_COUNT))
             info["raw"] = {"width": FULL_WIDTH, "height": FULL_HEIGHT}
         self.latest_bytes = data
-        self.latest_seq = self.dpt_seq
+        self.latest_seq = info["sequence"]
         self.latest_at = now
         self.latest_info = info
-        self.handle_real_frame(info, self.dpt_seq, now)
+        self.handle_real_frame(info, info["sequence"], now)
 
     def handle_real_frame(self, info, seq, now):
         if not info or info.get("error") or not info.get("raw") or not info.get("crc_ok"):
@@ -387,10 +422,6 @@ class LinkMonitor:
         if seq == self.saved_last_seq and self.saved_count > 0:
             return
         self.saved_last_seq = seq
-        self.frame_times.append(now)
-        window = 60.0 if self.tile_key is not None else RATE_WINDOW_S
-        cutoff = now - window
-        self.frame_times = [t for t in self.frame_times if t >= cutoff]
         self.seq_samples.append((now, seq))
         self.seq_samples = [(t, s) for t, s in self.seq_samples if t >= now - 30.0]
         if len(self.seq_samples) >= 2:
@@ -412,6 +443,11 @@ class LinkMonitor:
                 path = FIGURES_DIR / f"{prefix}_{stamp}_{ms:03d}.png"
                 path.write_bytes(blob)
                 self.saved_count += 1
+                saved_at = time.monotonic()
+                self.frame_times.append(saved_at)
+                window = 60.0 if self.tile_key is not None else RATE_WINDOW_S
+                cutoff = saved_at - window
+                self.frame_times = [t for t in self.frame_times if t >= cutoff]
                 self.saved_last_path = path
                 self.save_error = None
             except Exception as exc:
@@ -554,7 +590,7 @@ def render_y8_png(pixels, width, height):
     rows = b"".join(b"\0" + pixels[i:i + width]
                     for i in range(0, len(pixels), width))
     return (b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr)
-            + _png_chunk(b"IDAT", zlib.compress(rows)) + _png_chunk(b"IEND", b""))
+            + _png_chunk(b"IDAT", zlib.compress(rows, 1)) + _png_chunk(b"IEND", b""))
 
 
 def decode_latest(data):
@@ -936,16 +972,17 @@ def build_snapshot(mon):
             )
 
     if SAVE_IMAGES:
+        rate_now = time.monotonic()
         diag = None
         if mon.latest_info and mon.latest_info.get("raw"):
             diag = mon.latest_info["raw"].get("diag")
         if mon.tile_key is not None:
-            times = mon.frame_times
+            times = [t for t in mon.frame_times if t >= rate_now - 60.0]
             if len(times) >= 2 and times[-1] > times[0]:
                 period = (times[-1] - times[0]) / (len(times) - 1)
-                link_part = f"整图平均间隔 {period:.2f} s ({1 / period:.3f} 张/s)"
+                link_part = f"落盘平均间隔 {period:.2f} s ({1 / period:.3f} 张/s)"
             else:
-                link_part = "整图间隔等待第二张"
+                link_part = "近60秒落盘不足两张"
         elif mon.link_rate is not None:
             link_part = f"链路实际 {mon.link_rate:.2f} 张/s (seq 推算)"
         elif mon.stat_link_rate is not None:
@@ -956,7 +993,7 @@ def build_snapshot(mon):
         else:
             link_part = "链路实际 -- 张/s"
         window = 60.0 if mon.tile_key is not None else RATE_WINDOW_S
-        rate = sum(t >= now - window for t in mon.frame_times) / window
+        rate = sum(t >= rate_now - window for t in mon.frame_times) / window
         lines.append(
             f"图像速率    : 落盘 {rate:.2f} 张/s "
             f"(累计 {mon.saved_count} 张, 最近 {window:.0f}s) | {link_part}"
@@ -969,6 +1006,10 @@ def build_snapshot(mon):
             lines.append(f"图片目录    : {FIGURES_DIR} (等待完整图像帧)")
 
     if mon.tile_key is not None:
+        stats = mon.stats or {}
+        if "slots" in stats:
+            lines.append(f"USB 二进制  : 缓冲={stats['slots']} 写入峰值={stats.get('usb_peak_ms', 0)}ms 排队丢片={stats.get('usb_drop', 0)} "
+                         f"写失败={stats.get('usb_err', 0)} 主机坏片={mon.binary_errors}")
         lines.append(f"VD55G1 分片  : seq={mon.tile_key[0]}  {len(mon.tiles)}/{TILE_COUNT}  缺片丢帧 {mon.incomplete}")
     if mon.latest_error:
         lines.append(f"最新帧      : ❌ {mon.latest_error}")
@@ -1336,6 +1377,28 @@ def run_selftest():
           and "804×704" in "\n".join(build_snapshot(mon)))
     png = render_y8_png(full, FULL_WIDTH, FULL_HEIGHT)
     ok = ok and struct.unpack(">IIBB", png[16:26]) == (804, 704, 8, 0)
+    def binary_records(packet):
+        for off in range(0, len(packet), 512):
+            chunk = packet[off:off+512].replace(b"\x1b", b"\x1b;").replace(b"\n", b"\x1b*")
+            yield b"\n\0Y5" + bytes([64 + off // 512]) + chunk + b"\n"
+
+    bad = bytearray(tile(11, 0))
+    bad[200] ^= 1
+    mon.feed_usb(b"".join(binary_records(bad)))
+    missing = list(binary_records(tile(11, 1)))
+    mon.feed_usb(b"".join(missing[:3] + missing[4:]))
+    ok = ok and mon.binary_errors == 2 and mon.latest_seq == 9
+    try:
+        with tempfile.TemporaryDirectory() as temp:
+            FIGURES_DIR, SAVE_IMAGES = Path(temp), True
+            for i in range(TILE_COUNT):
+                stream = b"console log\n".join(binary_records(tile(12, i)))
+                for pos in range(0, len(stream), 173):
+                    mon.feed_usb(stream[pos:pos+173])
+            ok = (ok and mon.latest_seq == 12 and mon.latest_info["y8"] == full
+                  and mon.saved_last_path.read_bytes() == png and mon.binary_errors == 2)
+    finally:
+        FIGURES_DIR, SAVE_IMAGES = old_dir, old_save
     fault = bytes((255, 2)).ljust(dpt.DPT_PAYLOAD_BYTES, b"\0")
     dump(10, make_frame(10, fault, TILE_FORMAT))
     ok = ok and "I2C" in mon.latest_error

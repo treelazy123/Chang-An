@@ -110,7 +110,7 @@ def decode_frame(data: bytes, *, expected_format: int = DPT_FORMAT) -> dict:
     seq, camera_ms, payload_len = struct.unpack_from("<III", data, 2)
     payload = data[DPT_HEADER_BYTES:DPT_HEADER_BYTES + DPT_PAYLOAD_BYTES]
     crc_stored = struct.unpack_from("<I", data, DPT_HEADER_BYTES + DPT_PAYLOAD_BYTES)[0]
-    crc_calc = crc32_firmware(data[:DPT_HEADER_BYTES + DPT_PAYLOAD_BYTES])
+    crc_calc = zlib.crc32(data[:DPT_HEADER_BYTES + DPT_PAYLOAD_BYTES])
     return {
         "magic": magic,
         "format": fmt,

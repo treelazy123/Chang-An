@@ -2,6 +2,7 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
@@ -31,12 +32,12 @@ static bool s_started;
 #define APOLLO_DIAG_BYTES (APOLLO_DPT_HEADER_BYTES + APOLLO_DIAG_PAYLOAD_BYTES)
 static char s_dump_b64[APOLLO_DUMP_RAW_CHUNK / 3U * 4U + 1U];
 static char s_dump_line[64U + sizeof(s_dump_b64)];
-static uint8_t *volatile s_dump_buf;
+/* Ownership passes free -> RX -> pending -> USB -> free. */
+static QueueHandle_t s_free, s_pending;
 static TaskHandle_t s_monitor_task;
-static volatile bool s_dump_busy;
-static volatile uint32_t s_dump_seq;
-static volatile uint32_t s_dump_len = APOLLO_DPT_FRAME_BYTES;
-static volatile bool s_dump_compact;
+static volatile uint32_t s_usb_drops;
+static uint32_t s_usb_errors;
+#define TILE_CHUNK 512U
 static volatile uint32_t s_frames_ok;
 static volatile uint32_t s_bad_len;
 static volatile uint32_t s_bad_crc;
@@ -150,10 +151,47 @@ static bool dump_write_line(const char *kind, const char *payload) {
     return usb_write_all(s_dump_line, (size_t)n);
 }
 
-/* Low-priority diagnostics task. Serial logging can stall when the USB host
- * is not draining the console, so rx_task never logs: it only copies one frame
- * per second when this task is idle. A skipped diagnostic frame never blocks
- * or drops an uploaded frame. */
+/* A single driver write per record. Escape LF and ESC so normal log
+ * lines can be interspersed. The original DPT CRC covers all records. */
+static bool write_tile(const uint8_t *frame) {
+    unsigned char *line = (unsigned char *)s_dump_line;
+    _Static_assert(sizeof(s_dump_line) >= 2 * TILE_CHUNK + 6, "tile record");
+    for (size_t off = 0; off < APOLLO_DPT_FRAME_BYTES; off += TILE_CHUNK) {
+        memcpy(line, "\n\0Y5", 4);
+        line[4] = 0x40 + off / TILE_CHUNK;
+        size_t n = 5;
+        for (size_t i = off; i < off + TILE_CHUNK && i < APOLLO_DPT_FRAME_BYTES; ++i) {
+            uint8_t c = frame[i];
+            if (c == '\n' || c == 0x1b) {
+                line[n++] = 0x1b;
+                c ^= 0x20;
+            }
+            line[n++] = c;
+        }
+        line[n++] = '\n';
+        if (!usb_write_all(s_dump_line, n)) return false;
+    }
+    return true;
+}
+
+static bool write_dump(const uint8_t *frame) {
+    if (frame[1] == APOLLO_Y8_TILE_FORMAT) return write_tile(frame);
+    bool compact = apollo_link_frame_is_diag(frame);
+    unsigned total = compact ? APOLLO_DIAG_BYTES : APOLLO_DPT_FRAME_BYTES;
+    ESP_LOGI(TAG, "%s seq=%lu bytes=%u",
+             compact ? "DPT_DIAG_B64_BEGIN" : "DPT_B64_BEGIN",
+             (unsigned long)frame_sequence(frame), total);
+    for (size_t off = 0; off < total; off += APOLLO_DUMP_RAW_CHUNK) {
+        size_t n = total - off;
+        if (n > APOLLO_DUMP_RAW_CHUNK) n = APOLLO_DUMP_RAW_CHUNK;
+        base64_encode(frame + off, n, s_dump_b64);
+        if (!dump_write_line(compact ? "DPT_DIAG_B64" : "DPT_B64", s_dump_b64))
+            return false;
+    }
+    ESP_LOGI(TAG, "%s", compact ? "DPT_DIAG_B64_END" : "DPT_B64_END");
+    return true;
+}
+
 static void monitor_task(void *arg) {
     (void)arg;
     uint32_t prev_frames = 0;
@@ -161,15 +199,13 @@ static void monitor_task(void *arg) {
     uint32_t last_power_warn_ms = 0;
     bool power_checked = false;
     bool power_ready = false;
-    bool dump_active = false;
-    bool dump_compact = false;
-    size_t dump_total = 0;
-    size_t dump_offset = 0;
+    unsigned slots = 0;
+    uint32_t max_tile_ms = 0;
+    uint8_t *frame;
     for (;;) {
         TickType_t wait = usb_serial_jtag_is_connected()
-            ? pdMS_TO_TICKS(10)
-            : pdMS_TO_TICKS(1000);
-        ulTaskNotifyTake(pdTRUE, wait);
+            ? pdMS_TO_TICKS(10) : pdMS_TO_TICKS(1000);
+        if (!uxQueueMessagesWaiting(s_pending)) ulTaskNotifyTake(pdTRUE, wait);
         uint32_t now = now_ms();
         bool connected = usb_serial_jtag_is_connected();
         if (connected) {
@@ -178,43 +214,38 @@ static void monitor_task(void *arg) {
             if (gpio_get_level(APOLLO_GPIO_SCK) != 0) s_pin_sck_high++;
             if (gpio_get_level(APOLLO_GPIO_MOSI) != 0) s_pin_mosi_high++;
         }
+        if (xQueueReceive(s_pending, &frame, 0) == pdTRUE) {
+            /* Only VD55G1 requests a second slot. Leave headroom for Mesh. */
+            if (connected && slots == 1 && frame[1] == APOLLO_Y8_TILE_FORMAT &&
+                heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >
+                    APOLLO_DPT_FRAME_BYTES + 32768U) {
+                uint8_t *extra = heap_caps_malloc(APOLLO_DPT_FRAME_BYTES,
+                                                 MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+                if (extra) {
+                    xQueueSend(s_free, &extra, 0);
+                    slots++;
+                }
+            }
+            if (connected) {
+                uint32_t start = now_ms();
+                if (!write_dump(frame)) s_usb_errors++;
+                uint32_t elapsed = now_ms() - start;
+                if (frame[1] == APOLLO_Y8_TILE_FORMAT && elapsed > max_tile_ms)
+                    max_tile_ms = elapsed;
+            }
+            xQueueSend(s_free, &frame, 0);
+        }
         if (!connected) {
-            dump_active = false;
-            s_dump_busy = false;
             prev_frames = s_frames_ok;
             prev_ms = now;
             continue;
         }
-        if (s_dump_busy && !dump_active && s_dump_buf) {
-            dump_compact = s_dump_compact;
-            dump_total = s_dump_len;
-            ESP_LOGI(TAG, "%s seq=%lu bytes=%u",
-                     dump_compact ? "DPT_DIAG_B64_BEGIN" : "DPT_B64_BEGIN",
-                     (unsigned long)s_dump_seq, (unsigned)dump_total);
-            dump_active = true;
-            dump_offset = 0;
-        }
-        if (dump_active && s_dump_buf) {
-            bool ok = true;
-            while (dump_offset < dump_total) {
-                size_t n = dump_total - dump_offset;
-                if (n > APOLLO_DUMP_RAW_CHUNK) n = APOLLO_DUMP_RAW_CHUNK;
-                base64_encode(s_dump_buf + dump_offset, n, s_dump_b64);
-                if (!dump_write_line(dump_compact ? "DPT_DIAG_B64" : "DPT_B64",
-                                     s_dump_b64)) {
-                    ok = false;
-                    break;
-                }
-                dump_offset += n;
+        if (!slots) {
+            frame = heap_caps_malloc(APOLLO_DPT_FRAME_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+            if (frame) {
+                xQueueSend(s_free, &frame, 0);
+                slots++;
             }
-            if (ok) {
-                ESP_LOGI(TAG, "%s", dump_compact ? "DPT_DIAG_B64_END" : "DPT_B64_END");
-            }
-            dump_active = false;
-            s_dump_busy = false;
-        }
-        if (!s_dump_buf) {
-            s_dump_buf = heap_caps_malloc(APOLLO_DPT_FRAME_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         }
         if (!power_checked) {
             power_ready = apollo_power_init();
@@ -231,10 +262,12 @@ static void monitor_task(void *arg) {
             long long age_ms = frames
                 ? (long long)(now - s_last_frame_ms)
                 : -1LL;
-            ESP_LOGI(TAG, "STAT frames=%lu fps=%d.%d bad_len=%lu bad_crc=%lu last_seq=%lu age_ms=%lld",
+            ESP_LOGI(TAG, "STAT frames=%lu fps=%d.%d bad_len=%lu bad_crc=%lu last_seq=%lu age_ms=%lld usb_drop=%lu usb_err=%lu slots=%u usb_peak_ms=%lu",
                      (unsigned long)frames, fps_x10 / 10, fps_x10 % 10,
                      (unsigned long)s_bad_len, (unsigned long)s_bad_crc,
-                     (unsigned long)s_last_seq, age_ms);
+                     (unsigned long)s_last_seq, age_ms,
+                     (unsigned long)s_usb_drops, (unsigned long)s_usb_errors, slots, (unsigned long)max_tile_ms);
+            max_tile_ms = 0;
             ESP_LOGI(TAG, "PIN samples=%lu cs_low=%lu sck_high=%lu mosi_high=%lu cs=%d sck=%d mosi=%d",
                      (unsigned long)s_pin_samples, (unsigned long)s_pin_cs_low,
                      (unsigned long)s_pin_sck_high, (unsigned long)s_pin_mosi_high,
@@ -303,16 +336,16 @@ static void rx_task(void *arg) {
             bool dump_ready = !compact ||
                 (!real_recent &&
                  (uint32_t)(now - s_last_dump_ms) >= APOLLO_DUMP_PERIOD_MS);
-            if (!s_dump_busy && s_dump_buf && dump_ready &&
-                usb_serial_jtag_is_connected()) {
-                uint32_t dump_len = compact ? APOLLO_DIAG_BYTES : APOLLO_DPT_FRAME_BYTES;
-                memcpy(s_dump_buf, s_frame[id], dump_len);
-                s_dump_len = dump_len;
-                s_dump_compact = compact;
-                s_dump_seq = seq;
-                s_dump_busy = true;
-                s_last_dump_ms = now;
-                if (s_monitor_task) xTaskNotifyGive(s_monitor_task);
+            if (dump_ready && usb_serial_jtag_is_connected()) {
+                uint8_t *buf;
+                if (xQueueReceive(s_free, &buf, 0) == pdTRUE) {
+                    memcpy(buf, s_frame[id], compact ? APOLLO_DIAG_BYTES : APOLLO_DPT_FRAME_BYTES);
+                    xQueueSend(s_pending, &buf, 0);
+                    s_last_dump_ms = now;
+                    xTaskNotifyGive(s_monitor_task);
+                } else if (!compact) {
+                    s_usb_drops++;
+                }
             }
         }
         queue_frame(id);   /* re-arm the buffer for the next frame */
@@ -366,14 +399,19 @@ esp_err_t apollo_link_start(apollo_link_sink_fn sink, void *ctx) {
         if (!s_frame[i]) { spi_slave_free(SPI2_HOST); return ESP_ERR_NO_MEM; }
     }
 
-    if (xTaskCreate(monitor_task, "apollo_mon", 4096, NULL, 2, &s_monitor_task) != pdPASS) {
+    s_free = xQueueCreate(2, sizeof(uint8_t *));
+    s_pending = xQueueCreate(2, sizeof(uint8_t *));
+    if (!s_free || !s_pending ||
+        xTaskCreate(monitor_task, "apollo_mon", 4096, NULL, 2, &s_monitor_task) != pdPASS ||
+        xTaskCreate(rx_task, "apollo_rx", 4096, NULL, 6, NULL) != pdPASS) {
+        if (s_monitor_task) {
+            vTaskDelete(s_monitor_task);
+            s_monitor_task = NULL;
+        }
+        if (s_free) vQueueDelete(s_free);
+        if (s_pending) vQueueDelete(s_pending);
         spi_slave_free(SPI2_HOST);
-        return ESP_ERR_NO_MEM;
-    }
-    if (xTaskCreate(rx_task, "apollo_rx", 4096, NULL, 6, NULL) != pdPASS) {
-        vTaskDelete(s_monitor_task);
-        s_monitor_task = NULL;
-        spi_slave_free(SPI2_HOST);
+        for (unsigned i = 0; i < APOLLO_FRAME_COUNT; ++i) heap_caps_free(s_frame[i]);
         return ESP_ERR_NO_MEM;
     }
     s_started = true;
