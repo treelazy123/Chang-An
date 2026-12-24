@@ -11,7 +11,7 @@
 # 优先级: 命令行参数 > 环境变量 > tools/.env > 系统默认目录自动探测。不依赖仓库外目录。
 #
 # 用法:  ./tools/FLASH-APOLLO.sh <VL5359|VD55G1> [选项]
-#   VL5359 对应 VL53L9 (L9)，VD55G1 仅开发占位，无采集
+#   VL5359 对应 VL53L9 (L9)，VD55G1 输出 804×704 灰度图
 #   --cubeide <path>      CubeIDE headless 启动器 (headless-build.sh, 默认自动探测)
 #   --no-build            跳过编译, 直接用已有 .elf 签名烧录
 #   --build-only          只编译出 .elf, 不签名不烧录
@@ -177,7 +177,7 @@ build_firmware() {
     args+=(-D "${APOLLO_SENSOR_FLAG#-D}")
     info "Appli 传感器 $SENSOR"
     if [ "$SENSOR" = VD55G1 ]; then
-      info "注意：VD55G1 尚未接入驱动，此固件不采集图像"
+      info "VD55G1 RAW8 → 804×704 分片传输"
     fi
   fi
   local label=""

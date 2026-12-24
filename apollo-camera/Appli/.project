@@ -329,5 +329,20 @@
 			<type>1</type>
 			<locationURI>PARENT-1-PROJECT_LOC/Components/spi_link/Inc/frame_stream.h</locationURI>
 		</link>
+		<link>
+			<name>Drivers/vd55g1/vd55g1.c</name>
+			<type>1</type>
+			<locationURI>PARENT-1-PROJECT_LOC/Drivers/vd55g1/vd55g1.c</locationURI>
+		</link>
+		<link>
+			<name>Drivers/vd55g1-port/vd55g1_stm32.c</name>
+			<type>1</type>
+			<locationURI>PARENT-1-PROJECT_LOC/Drivers/vd55g1-port/Src/vd55g1_stm32.c</locationURI>
+		</link>
+		<link>
+			<name>Components/spi_link/camera.c</name>
+			<type>1</type>
+			<locationURI>PARENT-1-PROJECT_LOC/Components/spi_link/Src/camera.c</locationURI>
+		</link>
 	</linkedResources>
 </projectDescription>

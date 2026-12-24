@@ -70,14 +70,14 @@ void MX_I2C2_Recover(void);
 #define BOARD_INT_EXTI_LINE_tof   EXTI_LINE_0
 #define BOARD_INT_IRQn_tof        EXTI0_IRQn
 
-/* ---- 下一颗芯片加行（示例）
- * #define BOARD_BUS_I2C_PORT_cam0  (&hi2c2)
- * #define BOARD_BUS_ADDR_cam0      (0x6CU)
- * #define BOARD_INT_PORT_cam0      GPIOC
- * #define BOARD_INT_PIN_cam0       GPIO_PIN_1     <- EXTI1，与 tof 的 EXTI0 不撞
- * #define BOARD_INT_EXTI_LINE_cam0 EXTI_LINE_1
- * 反例：写成 GPIO_PIN_0 就撞了——同一个 port 都不同也无济于事，EXTI 线按引脚号复用。
- */
+/* Apollo VD55G1 */
+extern I2C_HandleTypeDef hi2c1;
+#define BOARD_BUS_KIND_cam0       BOARD_BUS_I2C
+#define BOARD_BUS_I2C_PORT_cam0   (&hi2c1)
+#define BOARD_BUS_ADDR_cam0       (0x20U)
+#define BOARD_RESET_PORT_cam0     GPIOA
+#define BOARD_RESET_PIN_cam0      GPIO_PIN_1
+#define BOARD_RESET_PULSE_MS_cam0 (200U)
 
 /* ------------------------------------------------------------------------- */
 /* 行键访问器                                                                 */

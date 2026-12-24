@@ -82,7 +82,7 @@ int main(void)
   /* RM0486: BUSENR reset 0x3, APB5EN defaults 0; CSI/DCMIPP sit on APB5. */
   RCC->BUSENSR = RCC_BUSENR_APB5EN;
   (void)RCC->BUSENR;
-#if FEATURE_VL53L9
+#if FEATURE_VL53L9 || FEATURE_VD55G1
   /* SRAM(0x34xxxxxx) 可缓存：先向 MEMSYS 声明 cache RAM 生效，再由下方
      生成代码开 I/D cache。VL53L9 的 CSI 缓冲依赖此顺序读到 DMA 数据。 */
   MEMSYSCTL->MSCR |= MEMSYSCTL_MSCR_DCACTIVE_Msk | MEMSYSCTL_MSCR_ICACTIVE_Msk;

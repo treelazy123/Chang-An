@@ -63,6 +63,7 @@ static uint32_t u32_le(const uint8_t *p) {
 static uint32_t frame_sequence(const uint8_t *frame) { return u32_le(frame + 2); }
 
 bool apollo_link_frame_is_diag(const uint8_t *frame) {
+    if (frame[1] != APOLLO_DPT_FORMAT) return false;
     uint32_t magic = u32_le(frame + APOLLO_DPT_HEADER_BYTES);
     if (magic == 0x53544154U || magic == 0x44494147U) return true;
     /* Startup stage probes (0x5A/0x5D/0xEE) carry no payload magic; still
@@ -88,7 +89,8 @@ static uint32_t crc32(const uint8_t *p, size_t n) {
 }
 
 static bool frame_valid(const uint8_t *p) {
-    if (p[0] != APOLLO_DPT_MAGIC || p[1] != APOLLO_DPT_FORMAT ||
+    if (p[0] != APOLLO_DPT_MAGIC || (p[1] != APOLLO_DPT_FORMAT && p[1] != APOLLO_Y8_FORMAT &&
+        p[1] != APOLLO_Y8_TILE_FORMAT) ||
         u32_le(p + 10) != APOLLO_DPT_PAYLOAD_BYTES) {
         return false;
     }
@@ -283,7 +285,8 @@ static void rx_task(void *arg) {
             s_frames_ok++;
             s_last_seq = seq;
             s_last_frame_ms = now;
-            if (s_sink) {
+            /* The MQTT sink currently names and decodes depth frames only. */
+            if (s_sink && s_frame[id][1] == APOLLO_DPT_FORMAT) {
                 s_sink(s_sink_ctx, s_frame[id], APOLLO_DPT_FRAME_BYTES, seq);
             }
             bool compact = apollo_link_frame_is_diag(s_frame[id]);

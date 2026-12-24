@@ -4,18 +4,20 @@
 #include <stdbool.h>
 #include "esp_err.h"
 
-/* DPT format 3 wire layout (little-endian), as encoded by the Apollo STM32N6
+/* Apollo image wire layout (little-endian), as encoded by the Apollo STM32N6
  * spi_link component and received here as an SPI slave:
  *   [0]      magic 0x01
- *   [1]      format 3
+ *   [1]      format 3 (VL53L9), 4 (Y8 preview) or 5 (Y8 tile)
  *   [2..5]   sequence (LE)
  *   [6..9]   camera_ms (LE)
  *   [10..13] payload_len = 14900
- *   [14..]   payload (raw CSI frame)
+ *   [14..]   payload (raw L9 CSI, Y8 preview or Y8 tile)
  *   [14914]  CRC32/ISO-HDLC over header + payload
  *   [14918]  2 B zero padding -> 14920 on the SPI wire
  */
 #define APOLLO_DPT_MAGIC          0x01U
+#define APOLLO_Y8_TILE_FORMAT     5U  /* VD55G1, 18 rows per transfer */
+#define APOLLO_Y8_FORMAT          4U  /* 140x105 grayscale + 200 reserved bytes */
 #define APOLLO_DPT_FORMAT         3U
 #define APOLLO_DPT_HEADER_BYTES   14U
 #define APOLLO_DPT_PAYLOAD_BYTES  14900U
@@ -34,7 +36,7 @@
 #define APOLLO_FRAME_COUNT        2
 #define APOLLO_RX_BUFFER_BYTES    (APOLLO_DPT_SPI_BYTES + 4U)
 
-/* Sink called on every validated frame. `frame` points at APOLLO_DPT_FRAME_BYTES
+/* Sink called on every validated depth frame. `frame` points at APOLLO_DPT_FRAME_BYTES
  * (header + payload + CRC) and stays valid only for the duration of the call. */
 typedef void (*apollo_link_sink_fn)(void *ctx, const uint8_t *frame, size_t len, uint32_t sequence);
 

@@ -102,7 +102,7 @@ def crc32_firmware(data: bytes) -> int:
     return crc ^ 0xFFFFFFFF
 
 
-def decode_frame(data: bytes) -> dict:
+def decode_frame(data: bytes, *, expected_format: int = DPT_FORMAT) -> dict:
     """Parse a DPT frame. Accepts the 14918-byte disk form and the 14920-byte wire form."""
     if len(data) not in (DPT_FRAME_BYTES, DPT_WIRE_BYTES):
         raise ValueError(f"unexpected frame size {len(data)} (want {DPT_FRAME_BYTES} or {DPT_WIRE_BYTES})")
@@ -121,7 +121,7 @@ def decode_frame(data: bytes) -> dict:
         "crc_calc": crc_calc,
         "crc_ok": crc_stored == crc_calc,
         "payload": payload,
-        "container_ok": (magic == DPT_MAGIC and fmt == DPT_FORMAT
+        "container_ok": (magic == DPT_MAGIC and fmt == expected_format
                          and payload_len == DPT_PAYLOAD_BYTES and crc_stored == crc_calc),
     }
 

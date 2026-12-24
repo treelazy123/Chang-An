@@ -54,6 +54,9 @@
 									<listOptionValue builtIn="false" value="../../Drivers/vl53l9-transform/transform-c/include/public"/>
 									<listOptionValue builtIn="false" value="../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/include/public"/>
 									<listOptionValue builtIn="false" value="../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/include/private"/>
+									<listOptionValue builtIn="false" value="../../Drivers/vd55g1"/>
+									<listOptionValue builtIn="false" value="../../Drivers/vd55g1-port/Inc"/>
+									<listOptionValue builtIn="false" value="../../Drivers/vd55g1-port/Private"/>
 									<listOptionValue builtIn="false" value="../../Components/tof/Inc"/>
 									<listOptionValue builtIn="false" value="../../Components/spi_link/Inc"/>
 								</option>
@@ -89,6 +92,9 @@
 									<listOptionValue builtIn="false" value="../../Drivers/vl53l9-transform/transform-c/include/public"/>
 									<listOptionValue builtIn="false" value="../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/include/public"/>
 									<listOptionValue builtIn="false" value="../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/include/private"/>
+									<listOptionValue builtIn="false" value="../../Drivers/vd55g1"/>
+									<listOptionValue builtIn="false" value="../../Drivers/vd55g1-port/Inc"/>
+									<listOptionValue builtIn="false" value="../../Drivers/vd55g1-port/Private"/>
 									<listOptionValue builtIn="false" value="../../Components/tof/Inc"/>
 									<listOptionValue builtIn="false" value="../../Components/spi_link/Inc"/>
 								</option>
@@ -177,6 +183,9 @@
 									<listOptionValue builtIn="false" value="../../Drivers/vl53l9-transform/transform-c/include/public"/>
 									<listOptionValue builtIn="false" value="../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/include/public"/>
 									<listOptionValue builtIn="false" value="../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/include/private"/>
+									<listOptionValue builtIn="false" value="../../Drivers/vd55g1"/>
+									<listOptionValue builtIn="false" value="../../Drivers/vd55g1-port/Inc"/>
+									<listOptionValue builtIn="false" value="../../Drivers/vd55g1-port/Private"/>
 									<listOptionValue builtIn="false" value="../../Components/tof/Inc"/>
 									<listOptionValue builtIn="false" value="../../Components/spi_link/Inc"/>
 								</option>
@@ -212,6 +221,9 @@
 									<listOptionValue builtIn="false" value="../../Drivers/vl53l9-transform/transform-c/include/public"/>
 									<listOptionValue builtIn="false" value="../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/include/public"/>
 									<listOptionValue builtIn="false" value="../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/include/private"/>
+									<listOptionValue builtIn="false" value="../../Drivers/vd55g1"/>
+									<listOptionValue builtIn="false" value="../../Drivers/vd55g1-port/Inc"/>
+									<listOptionValue builtIn="false" value="../../Drivers/vd55g1-port/Private"/>
 									<listOptionValue builtIn="false" value="../../Components/tof/Inc"/>
 									<listOptionValue builtIn="false" value="../../Components/spi_link/Inc"/>
 								</option>

@@ -62,7 +62,10 @@ HOOK_WANTED := \
     ./Components/tof/tof.o \
     ./Components/spi_link/spi_link.o \
     ./Components/spi_link/dpt_codec.o \
-    ./Components/spi_link/frame_stream.o
+    ./Components/spi_link/frame_stream.o \
+    ./Drivers/vd55g1/vd55g1.o \
+    ./Drivers/vd55g1-port/vd55g1_stm32.o \
+    ./Components/spi_link/camera.o
 
 SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal.c
 SRC_Drivers_STM32N6xx_HAL_Driver_stm32n6xx_hal_cortex_o := ../../Drivers/STM32N6xx_HAL_Driver/Src/stm32n6xx_hal_cortex.c
@@ -118,13 +121,15 @@ SRC_Components_tof_tof_o := ../../Components/tof/Src/tof.c
 SRC_Components_spi_link_spi_link_o := ../../Components/spi_link/Src/spi_link.c
 SRC_Components_spi_link_dpt_codec_o := ../../Components/spi_link/Src/dpt_codec.c
 SRC_Components_spi_link_frame_stream_o := ../../Components/spi_link/Src/frame_stream.c
+SRC_Drivers_vd55g1_vd55g1_o := ../../Drivers/vd55g1/vd55g1.c
+SRC_Drivers_vd55g1-port_vd55g1_stm32_o := ../../Drivers/vd55g1-port/Src/vd55g1_stm32.c
+SRC_Components_spi_link_camera_o := ../../Components/spi_link/Src/camera.c
 
 # .cproject 里已配置、但 IDE 生成的 -I 列表里还没有的 include 路径
 # 用 C_INCLUDE_PATH 注入：GCC 认这个环境变量，且搜索顺序在 -I 之后，不会盖掉工程自己的头文件。
 # 这样连 IDE 生成的旧规则（例如 Core/Src/main.c）也能找到新头，无需改 Debug/ 里的文件。
 # 冒号分隔的字面量写在生成时做好，别在 make 里用 $(subst) 拼，空白处理太脆。
-# （.cproject 的 include 已全部被 IDE 生成的 -I 覆盖，本行留空）
-export C_INCLUDE_PATH :=
+export C_INCLUDE_PATH := ../../Drivers/vd55g1:../../Drivers/vd55g1-port/Inc:../../Drivers/vd55g1-port/Private
 
 # 编译命令模板：逐字取自 Debug/ 下 IDE 自己生成的 C 规则，保证标志位与本工程一致
 CC_TEMPLATE = arm-none-eabi-gcc "$<" -mcpu=cortex-m55 -std=gnu11 -g3 -DDEBUG -DUSE_HAL_DRIVER -DSTM32N657xx -c -I../Core/Inc -I../../Secure_nsclib -I../../Middlewares/Third_Party/FreeRTOS/Source/include/ -I../../Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM55_NTZ/non_secure/ -I../../Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/ -I../../Middlewares/Third_Party/CMSIS/RTOS2/Include/ -I../../Drivers/STM32N6xx_HAL_Driver/Inc -I../../Drivers/CMSIS/Device/ST/STM32N6xx/Include -I../../Drivers/STM32N6xx_HAL_Driver/Inc/Legacy -I../../Drivers/CMSIS/Include -I../../Drivers/vl53l9/Core/Inc -I../../Drivers/vl53l9/Utils/Inc -I../../Drivers/vl53l9/port/Inc -I../../Drivers/vl53l9-port/Inc -I../../Drivers/board/Inc -I../../Drivers/vl53l9-port/Inc/hal -I../../Drivers/vl53l9-transform/media-c/include/public -I../../Drivers/vl53l9-transform/transform-c/include/public -I../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/include/public -I../../Drivers/vl53l9-transform/vl53l9-transform-c-lib/include/private -I../../Components/tof/Inc -I../../Components/spi_link/Inc -O0 -ffunction-sections -fdata-sections -Wall -fstack-usage -fcyclomatic-complexity -ftls-model=local-exec -mcmse -MMD -MP -MF"$(@:%.o=%.d)" -MT"$@" --specs=nano.specs -mfpu=fpv5-d16 -mfloat-abi=hard -mthumb -o "$@" $(APOLLO_SENSOR_FLAG)

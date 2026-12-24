@@ -57,6 +57,7 @@ HAL_StatusTypeDef DCMIPP_ReinitCSI(void);
 typedef enum {
     BOARD_SENSOR_NONE = -1,
     BOARD_SENSOR_TOF  = 0,   /*!< VL53L9 ToF，行键 tof */
+    BOARD_SENSOR_CAM0,
     BOARD_SENSOR_COUNT
 } board_sensor_t;
 
@@ -95,17 +96,19 @@ typedef enum {
  * 必须先决定谁用 MCO2、谁改用自己的有源晶振。 */
 #define BOARD_XIN_HZ_tof            (12500000UL)
 
-/* ---- 下一颗芯片在这里加行（示例，别取消注释，值必须来自真实 .ioc 与原理图）
- * #define BOARD_CSI_DCMIPP_cam0      (&hdcmipp)
- * #define BOARD_CSI_PIPE_cam0        DCMIPP_PIPE1     <- 要先在 .ioc 里把 Pipe 1 拖进工程
- * #define BOARD_CSI_VC_cam0          DCMIPP_VIRTUAL_CHANNEL1
- * #define BOARD_CSI_BITRATE_cam0     (500000000UL)    <- 与 tof 的 1 Gbps 冲突：一条 lane 一个速率
- * #define BOARD_CSI_IRQn_cam0        CSI_IRQn         <- 与 tof 相同，中断要按 VC 分流
- * #define BOARD_CSI_MUX_PORT_cam0    GPIOF
- * #define BOARD_CSI_MUX_PIN_cam0     GPIO_PIN_13      <- 同一根线，电平取反
- * ...
- * 同时在 board_sensor_t 里加 BOARD_SENSOR_CAM0，在 board_csi.c 的 s_routes 里加一行。
- */
+/* Apollo VD55G1 */
+#define BOARD_CSI_DCMIPP_cam0       (&hdcmipp)
+#define BOARD_CSI_PIPE_cam0         DCMIPP_PIPE1
+#define BOARD_CSI_VC_cam0           DCMIPP_VIRTUAL_CHANNEL0
+#define BOARD_CSI_VC_ID_cam0        (0U)
+#define BOARD_CSI_DT_cam0           DCMIPP_DT_RAW8
+#define BOARD_CSI_STATUS_DT_cam0    (0x2AU)          /*!< RAW8 的 BPP8 编码 */
+#define BOARD_CSI_BITRATE_cam0      (1000000000UL)   /*!< bps/lane，与 tof 同为 1 Gbps */
+#define BOARD_CSI_IRQn_cam0         CSI_IRQn         /*!< 与 tof 共用，回调按 pipe 分流 */
+#define BOARD_CSI_MUX_PORT_cam0     GPIOF
+#define BOARD_CSI_MUX_PIN_cam0      GPIO_PIN_13
+#define BOARD_CSI_MUX_LEVEL_cam0    GPIO_PIN_RESET
+#define BOARD_XIN_HZ_cam0           (12000000UL)
 
 /* ------------------------------------------------------------------------- */
 /* 行键访问器（编译期常量，可用于初始化列表与 #if）                            */

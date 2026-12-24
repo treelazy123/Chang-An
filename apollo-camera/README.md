@@ -49,7 +49,7 @@ docs/            # SPI 帧流服务设计、VD55G1 移植研究、L9→Apollo→
 ## 编译
 脚本首个参数必须选 `VL5359`（L9，实际型号 `VL53L9`，也接受全称）或 `VD55G1`。漏填会显示用法并退出。
 
-`./tools/FLASH-APOLLO.sh VD55G1 --build-only` 可编译开发固件。此配置关闭 L9 初始化和采集线程，尚未接入 VD55G1 驱动，不能输出图像。
+`./tools/FLASH-APOLLO.sh VD55G1 --build-only` 可编译 VD55G1 固件。此配置使用 Pipe1 采集 804×704 Y8，按 18 行分片，经 SPI 和 C6 USB 发送给 WATCH-APOLLO-LINK.sh。
 两种构建共用 Debug 目录。`--no-build` 会核对 Appli ELF 中的型号，旧版无标记固件需重新编译。
 直接使用 CubeIDE 时，需给 Appli 定义 `APOLLO_SENSOR=APOLLO_SENSOR_VL53L9` 或 `APOLLO_SENSOR=APOLLO_SENSOR_VD55G1`。
 

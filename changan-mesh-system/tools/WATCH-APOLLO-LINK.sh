@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# WATCH-APOLLO-LINK.sh — 直接监视叶子 C6 与 Apollo(STM32N6) 之间的 SPI 深度帧链路
+# WATCH-APOLLO-LINK.sh — 直接监视叶子 C6 与 Apollo(STM32N6) 之间的 SPI 图像链路
 #
 # 数据源只有叶子 C6 的 USB-Serial/JTAG 串口 (与烧录口同一个):
 #   - C6 固件 apollo_link 组件输出链路统计 (帧率、帧数、长度/CRC 错误、序号)
 #     以及限速输出的 DPT base64 分片转储;
 #   - 本脚本从串口流中重组 DPT 帧并用 tools/dpt_decode.py 校验 CRC、
 #     解析帧参数并渲染终端 ASCII 热力图；
-#   - 每个完整真实深度帧另存为 PNG 到 apollo-camera/tools/figures
+#   - 每个完整深度帧或灰度帧另存为 PNG 到 apollo-camera/tools/figures
 #     (每次启动先清空该目录)，并在终端显示实时图片速率。
 # 不依赖根节点、UGV Service、Wi-Fi/Mesh 或落盘文件。
 #
@@ -14,8 +14,8 @@
 #   tools/WATCH-APOLLO-LINK.sh [选项]
 #     --port DEV        C6 USB 串口 (默认自动找 Espressif USB JTAG 串口)
 #     --interval SEC    刷新间隔秒 (默认 1)
-#     --once            等待完整 DPT 帧后打印一次快照并退出 (最多约 12 秒)
-#     --no-ascii        不显示距离 ASCII 热力图
+#     --once            等待完整 DPT 帧后打印一次快照并退出 (最多约 35 秒)
+#     --no-ascii        不显示 ASCII 预览
 #     --no-clear        每次追加完整快照 (保留滚动历史, 便于复制)
 #     --selftest        用合成 Apollo/C6 输出离线自测解析链路后退出
 #     -h|--help         显示帮助
@@ -55,11 +55,11 @@ while i < len(args):
         print("""用法: tools/WATCH-APOLLO-LINK.sh [选项]
   --port DEV       C6 USB 串口 (默认自动找 Espressif USB JTAG 串口)
   --interval SEC   刷新间隔秒 (默认 1)
-  --once           等待完整 DPT 帧后打印一次快照并退出 (最多约 12 秒)
-  --no-ascii       不显示距离 ASCII 热力图
+  --once           等待完整 DPT 帧后打印一次快照并退出 (最多约 35 秒)
+  --no-ascii       不显示 ASCII 预览
   --no-clear       每次追加完整快照 (保留滚动历史, 便于复制)
   --selftest       用合成 Apollo/C6 输出离线自测解析链路后退出
-  启动时会清空 apollo-camera/tools/figures 并把每个完整深度帧存为 PNG。
+  启动时会清空 apollo-camera/tools/figures 并把每个完整图像帧存为 PNG。
   -h, --help       显示帮助""")
         sys.exit(0)
     elif a == "--selftest":
@@ -155,7 +155,9 @@ class LinkMonitor:
         self.stat_seq_samples = []
         self.link_rate = None
         self.stat_link_rate = None
-        self.received_rate = 0.0
+        self.tile_key = None
+        self.tiles = {}
+        self.incomplete = 0
 
     def connect(self):
         port = find_port()
@@ -200,6 +202,9 @@ class LinkMonitor:
             self.open_error = f"{type(exc).__name__}: {exc}"
 
     def close(self):
+        self.tile_key = None
+        self.saved_last_seq = None
+        self.tiles.clear()
         if self.fd is not None:
             try:
                 os.close(self.fd)
@@ -265,6 +270,9 @@ class LinkMonitor:
                 fields[key] = float(val) if "." in val else int(val)
             total = fields.get("frames", 0)
             if self.stats is not None and total < self.stats.get("frames", 0):
+                self.tiles.clear()
+                self.tile_key = None
+                self.saved_last_seq = None
                 self.latest_bytes = None
                 self.latest_seq = None
                 self.latest_info = None
@@ -324,12 +332,7 @@ class LinkMonitor:
                     else:
                         self.latest_error = f"诊断帧长度不足 ({len(data)}/{self.dpt_expected})"
                 elif len(data) >= dpt.DPT_FRAME_BYTES:
-                    self.latest_bytes = data[:dpt.DPT_FRAME_BYTES]
-                    self.latest_seq = self.dpt_seq
-                    self.latest_at = now
-                    self.latest_error = None
-                    self.latest_info = decode_latest(self.latest_bytes)
-                    self.handle_real_frame(self.latest_info, self.dpt_seq, now)
+                    self.accept_packet(data[:dpt.DPT_FRAME_BYTES], now)
                 else:
                     self.latest_error = f"DPT 长度不足 ({len(data)}/{self.dpt_expected})"
                 self.dpt_seq = None
@@ -345,6 +348,38 @@ class LinkMonitor:
                     self.latest_error = "DPT_B64 解析失败"
             return
 
+    def accept_packet(self, data, now):
+        info = decode_latest(data)
+        if info.get("error"):
+            self.latest_error = info["error"]
+            return
+        if info["sequence"] != self.dpt_seq:
+            self.latest_error = "串口与 SPI 帧号不一致"
+            return
+        self.latest_error = None
+        if "tile" in info:
+            if self.tile_key is None:
+                self.frame_times.clear()
+            key = (info["sequence"], info["camera_ms"])
+            if key != self.tile_key:
+                if self.tiles and len(self.tiles) < TILE_COUNT:
+                    self.incomplete += 1
+                self.tile_key = key
+                self.tiles.clear()
+            index, pixels = info.pop("tile")
+            if index in self.tiles:
+                return
+            self.tiles[index] = pixels
+            if len(self.tiles) < TILE_COUNT:
+                return
+            info["y8"] = b"".join(self.tiles[i] for i in range(TILE_COUNT))
+            info["raw"] = {"width": FULL_WIDTH, "height": FULL_HEIGHT}
+        self.latest_bytes = data
+        self.latest_seq = self.dpt_seq
+        self.latest_at = now
+        self.latest_info = info
+        self.handle_real_frame(info, self.dpt_seq, now)
+
     def handle_real_frame(self, info, seq, now):
         if not info or info.get("error") or not info.get("raw") or not info.get("crc_ok"):
             return
@@ -353,9 +388,9 @@ class LinkMonitor:
             return
         self.saved_last_seq = seq
         self.frame_times.append(now)
-        cutoff = now - RATE_WINDOW_S
+        window = 60.0 if self.tile_key is not None else RATE_WINDOW_S
+        cutoff = now - window
         self.frame_times = [t for t in self.frame_times if t >= cutoff]
-        self.received_rate = len(self.frame_times) / RATE_WINDOW_S
         self.seq_samples.append((now, seq))
         self.seq_samples = [(t, s) for t, s in self.seq_samples if t >= now - 30.0]
         if len(self.seq_samples) >= 2:
@@ -365,11 +400,16 @@ class LinkMonitor:
                 self.link_rate = (s1 - s0) / (t1 - t0)
         if SAVE_IMAGES:
             try:
-                blob = render_depth_png(info["dist_masked"], info["raw"]["width"],
-                                        info["raw"]["height"], IMAGE_SCALE)
+                if "y8" in info:
+                    prefix = "vd55g1"
+                    blob = render_y8_png(info["y8"], info["raw"]["width"], info["raw"]["height"])
+                else:
+                    prefix = "depth"
+                    blob = render_depth_png(info["dist_masked"], info["raw"]["width"],
+                                            info["raw"]["height"], IMAGE_SCALE)
                 stamp = time.strftime("%Y%m%d_%H%M%S", time.localtime(now))
                 ms = int((now - int(now)) * 1000)
-                path = FIGURES_DIR / f"depth_{stamp}_{ms:03d}.png"
+                path = FIGURES_DIR / f"{prefix}_{stamp}_{ms:03d}.png"
                 path.write_bytes(blob)
                 self.saved_count += 1
                 self.saved_last_path = path
@@ -500,9 +540,29 @@ def decode_diag_frame(data):
     return info
 
 
+TILE_FORMAT = 5
+FULL_WIDTH, FULL_HEIGHT, TILE_ROWS = 804, 704, 18
+TILE_COUNT = (FULL_HEIGHT + TILE_ROWS - 1) // TILE_ROWS
+Y8_FORMAT = 4
+Y8_WIDTH, Y8_HEIGHT = 140, 105
+
+
+def render_y8_png(pixels, width, height):
+    if len(pixels) != width * height:
+        raise ValueError("Y8 pixel count mismatch")
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    rows = b"".join(b"\0" + pixels[i:i + width]
+                    for i in range(0, len(pixels), width))
+    return (b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr)
+            + _png_chunk(b"IDAT", zlib.compress(rows)) + _png_chunk(b"IEND", b""))
+
+
 def decode_latest(data):
     try:
-        frame = dpt.decode_frame(data)
+        fmt = data[1] if data[1] in (TILE_FORMAT, Y8_FORMAT) else dpt.DPT_FORMAT
+        frame = dpt.decode_frame(data, expected_format=fmt)
+        if not frame["container_ok"]:
+            return {"error": "图像帧头或 CRC 错误"}
     except Exception as exc:
         return {"error": f"{type(exc).__name__}: {exc}"}
     info = {
@@ -512,6 +572,24 @@ def decode_latest(data):
         "raw": None,
         "heatmap": None,
     }
+    if fmt == TILE_FORMAT:
+        payload = frame["payload"]
+        index, count, rows, reserved = payload[:4]
+        if index == 255:
+            stages = {1: "HSE/XCLK", 2: "I2C/传感器初始化", 3: "Pipe1 配置",
+                      4: "传感器起流", 5: "等帧/CSI", 6: "SPI 发送", 7: "CSI 选通", 8: "CSI 重置"}
+            rc, errors, csi = struct.unpack_from("<iII", payload, 4)
+            return {"error": f"VD55G1 {stages.get(count, count)} rc={rc} DCMIPP=0x{errors:08x} CSI=0x{csi:08x}"}
+        if (index >= TILE_COUNT or count != TILE_COUNT or reserved or
+                rows != min(TILE_ROWS, FULL_HEIGHT - index * TILE_ROWS)):
+            return {"error": "VD55G1 分片头错误"}
+        info["camera_ms"] = frame["camera_ms"]
+        info["tile"] = (index, payload[4:4 + rows * FULL_WIDTH])
+        return info
+    if fmt == Y8_FORMAT:
+        info["raw"] = {"width": Y8_WIDTH, "height": Y8_HEIGHT}
+        info["y8"] = frame["payload"][:Y8_WIDTH * Y8_HEIGHT]
+        return info
     note = describe_probe_seq(frame["sequence"])
     if note:
         info["probe_note"] = note
@@ -644,7 +722,8 @@ def build_snapshot(mon):
         else:
             state = "🔴 无帧"
         last_seq = int(st.get("last_seq", 0)) & 0xFFFFFFFF
-        parts = [state, f"{st.get('fps', 0):.1f} fps", f"帧={st.get('frames', 0)}",
+        unit = "片" if mon.tile_key is not None else "帧"
+        parts = [state, f"{st.get('fps', 0):.1f} {unit}/s", f"{unit}={st.get('frames', 0)}",
                  f"seq={last_seq} (0x{last_seq:08X})", f"错误={errors}"]
         if errors:
             parts.append(f"(长度={int(st.get('bad_len', 0))} CRC={int(st.get('bad_crc', 0))})")
@@ -676,6 +755,8 @@ def build_snapshot(mon):
         elif st.get("frames", 0) > 0 and probe_note:
             icon = "🔴" if "失败" in probe_note else "🟡"
             lines.append(f"传输可行性  : {icon} {probe_note}")
+        elif mon.tile_key is not None:
+            lines.append("传输可行性  : 🟢 已收到 VD55G1 分片，集齐 40 片后保存图片")
         elif st.get("frames", 0) > 0:
             lines.append("传输可行性  : 🟢 已有完整 DPT 帧，SPI 链路已通")
         elif errors > 0:
@@ -858,7 +939,14 @@ def build_snapshot(mon):
         diag = None
         if mon.latest_info and mon.latest_info.get("raw"):
             diag = mon.latest_info["raw"].get("diag")
-        if mon.link_rate is not None:
+        if mon.tile_key is not None:
+            times = mon.frame_times
+            if len(times) >= 2 and times[-1] > times[0]:
+                period = (times[-1] - times[0]) / (len(times) - 1)
+                link_part = f"整图平均间隔 {period:.2f} s ({1 / period:.3f} 张/s)"
+            else:
+                link_part = "整图间隔等待第二张"
+        elif mon.link_rate is not None:
             link_part = f"链路实际 {mon.link_rate:.2f} 张/s (seq 推算)"
         elif mon.stat_link_rate is not None:
             link_part = f"链路实际 {mon.stat_link_rate:.2f} 张/s (STAT seq 推算)"
@@ -867,17 +955,21 @@ def build_snapshot(mon):
             link_part = f"链路实际 {1000.0 / period_ms:.2f} 张/s (周期 {period_ms} ms)"
         else:
             link_part = "链路实际 -- 张/s"
+        window = 60.0 if mon.tile_key is not None else RATE_WINDOW_S
+        rate = sum(t >= now - window for t in mon.frame_times) / window
         lines.append(
-            f"图像速率    : 落盘 {mon.received_rate:.2f} 张/s "
-            f"(累计 {mon.saved_count} 张, 最近 {RATE_WINDOW_S:.0f}s) | {link_part}"
+            f"图像速率    : 落盘 {rate:.2f} 张/s "
+            f"(累计 {mon.saved_count} 张, 最近 {window:.0f}s) | {link_part}"
         )
         if mon.save_error:
             lines.append(f"图片目录    : ❌ {FIGURES_DIR} ({mon.save_error})")
         elif mon.saved_last_path is not None:
             lines.append(f"图片目录    : {FIGURES_DIR}  最新 {mon.saved_last_path.name}")
         else:
-            lines.append(f"图片目录    : {FIGURES_DIR} (等待完整深度帧)")
+            lines.append(f"图片目录    : {FIGURES_DIR} (等待完整图像帧)")
 
+    if mon.tile_key is not None:
+        lines.append(f"VD55G1 分片  : seq={mon.tile_key[0]}  {len(mon.tiles)}/{TILE_COUNT}  缺片丢帧 {mon.incomplete}")
     if mon.latest_error:
         lines.append(f"最新帧      : ❌ {mon.latest_error}")
     elif mon.latest_info:
@@ -890,7 +982,16 @@ def build_snapshot(mon):
         else:
             raw = info.get("raw")
             crc = "✅" if info.get("crc_ok") else "❌"
-            if raw:
+            if "y8" in info:
+                pixels = info["y8"]
+                width, height = raw["width"], raw["height"]
+                lines.append(f"VD55G1      : seq={info['sequence']} CRC {crc}  {width}×{height} Y8  灰度 {min(pixels)}..{max(pixels)}")
+                if ascii_on:
+                    ramp = " .:-=+*#%@"
+                    for y in range(0, height, (height + 17) // 18):
+                        lines.append("".join(ramp[v * len(ramp) // 256]
+                                             for v in pixels[y*width:(y+1)*width:(width+49)//50]))
+            elif raw:
                 meta = raw.get("metadata", {})
                 sync_names = {0: "slave", 1: "manual", 2: "autonomous"}
                 power_names = {0: "regular", 1: "low", 2: "ultra_low"}
@@ -999,10 +1100,10 @@ def diff_and_write(prev, lines, max_rows):
 
 
 def run_selftest():
-    def make_frame(seq, body):
+    def make_frame(seq, body, fmt=dpt.DPT_FORMAT):
         wire = bytearray(dpt.DPT_WIRE_BYTES)
         wire[0] = dpt.DPT_MAGIC
-        wire[1] = dpt.DPT_FORMAT
+        wire[1] = fmt
         struct.pack_into("<III", wire, 2, seq, 123456, dpt.DPT_PAYLOAD_BYTES)
         wire[dpt.DPT_HEADER_BYTES:dpt.DPT_HEADER_BYTES + dpt.DPT_PAYLOAD_BYTES] = body
         crc = dpt.crc32_firmware(bytes(wire[:dpt.DPT_HEADER_BYTES + dpt.DPT_PAYLOAD_BYTES]))
@@ -1190,7 +1291,54 @@ def run_selftest():
                                                  dpt.RAW_HEIGHT * IMAGE_SCALE)
         and b"IEND" in png[-16:]
     )
-    ok = ok and png_ok
+    pixels = bytes(i % 256 for i in range(Y8_WIDTH * Y8_HEIGHT))
+    seq = 0x5D000001
+    gray = make_frame(seq, pixels.ljust(dpt.DPT_PAYLOAD_BYTES, b"\0"), Y8_FORMAT)
+    dump(seq, gray)
+    png = render_y8_png(pixels, Y8_WIDTH, Y8_HEIGHT)
+    damaged = bytearray(gray)
+    damaged[20] ^= 1
+    idat_size = struct.unpack_from(">I", png, 33)[0]
+    scanlines = zlib.decompress(png[41:41 + idat_size])
+    ok = (ok and png_ok and mon.latest_info.get("y8") == pixels
+          and "VD55G1" in "\n".join(build_snapshot(mon))
+          and scanlines == b"".join(b"\0" + pixels[i:i+140] for i in range(0, 14700, 140))
+          and struct.unpack(">IIBB", png[16:26]) == (140, 105, 8, 0)
+          and "error" in decode_latest(damaged))
+    # Feed actual USB base64 lines, including a missing tile, a duplicate,
+    # out-of-order delivery and the short final tile (two rows).
+    full = bytes((i * 37) % 251 for i in range(FULL_WIDTH * FULL_HEIGHT))
+    def tile(seq, i):
+        start = i * FULL_WIDTH * TILE_ROWS
+        chunk = full[start:start + FULL_WIDTH * TILE_ROWS]
+        body = bytes((i, TILE_COUNT, len(chunk) // FULL_WIDTH, 0)) + chunk
+        return make_frame(seq, body.ljust(dpt.DPT_PAYLOAD_BYTES, b"\0"), TILE_FORMAT)
+
+    dump(8, tile(8, 0))
+    for i in reversed(range(1, TILE_COUNT)):
+        dump(9, tile(9, i))
+    dump(9, tile(9, 1))
+    ok = ok and mon.latest_seq != 9 and mon.incomplete == 1
+    import tempfile
+    global FIGURES_DIR, SAVE_IMAGES
+    old_dir, old_save = FIGURES_DIR, SAVE_IMAGES
+    try:
+        with tempfile.TemporaryDirectory() as temp:
+            FIGURES_DIR, SAVE_IMAGES = Path(temp), True
+            dump(9, tile(9, 0))
+            saved = mon.saved_last_path.read_bytes()
+            n = struct.unpack_from(">I", saved, 33)[0]
+            lines = zlib.decompress(saved[41:41+n])
+            ok = ok and lines == b"".join(b"\0" + full[i:i+804] for i in range(0, len(full), 804))
+    finally:
+        FIGURES_DIR, SAVE_IMAGES = old_dir, old_save
+    ok = (ok and mon.latest_seq == 9 and mon.latest_info["y8"] == full
+          and "804×704" in "\n".join(build_snapshot(mon)))
+    png = render_y8_png(full, FULL_WIDTH, FULL_HEIGHT)
+    ok = ok and struct.unpack(">IIBB", png[16:26]) == (804, 704, 8, 0)
+    fault = bytes((255, 2)).ljust(dpt.DPT_PAYLOAD_BYTES, b"\0")
+    dump(10, make_frame(10, fault, TILE_FORMAT))
+    ok = ok and "I2C" in mon.latest_error
     print("WATCH selftest:", "OK" if ok else "FAILED")
     return 0 if ok else 1
 
@@ -1203,7 +1351,7 @@ def main():
     try:
         if once:
             start = time.monotonic()
-            deadline = start + max(12.0, interval + 0.5)
+            deadline = start + max(35.0, interval + 0.5)
             while time.monotonic() < deadline:
                 mon.poll(min(0.1, max(0.0, deadline - time.monotonic())))
                 if (mon.stats is not None and mon.latest_bytes is not None

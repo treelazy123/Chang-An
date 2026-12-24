@@ -25,6 +25,9 @@
 #include "board_sensor.h"
 #if FEATURE_VL53L9
 #include "tof.h"
+#else
+#include "main.h"
+void camera_task(void *argument);
 #endif
 /* USER CODE END Includes */
 
@@ -113,7 +116,16 @@ void MX_FREERTOS_Init(void) {
   defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
-  /* add threads, ... */
+#if FEATURE_VD55G1
+  static StaticTask_t camera_tcb;
+  static uint8_t camera_stack[16384] __attribute__((aligned(8)));
+  static const osThreadAttr_t camera_attr = {
+    .name = "camera", .priority = osPriorityAboveNormal,
+    .stack_mem = camera_stack, .stack_size = sizeof(camera_stack),
+    .cb_mem = &camera_tcb, .cb_size = sizeof(camera_tcb)
+  };
+  if (!osThreadNew(camera_task, NULL, &camera_attr)) Error_Handler();
+#endif
 #if FEATURE_VL53L9
   /* 传感器与 CSI 通道已在 main() 由 tof_init() 建好，这里只挂采集线程。 */
   tofTaskHandle = osThreadNew(StartTofTask, NULL, &tofTask_attributes);

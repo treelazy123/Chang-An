@@ -21,6 +21,7 @@
 #include "frame_codec.h"
 
 #define DPT_FORMAT         3U
+#define Y8_TILE_FORMAT     5U
 #define DPT_PAYLOAD_SIZE   14900U
 #define DPT_HEADER_SIZE    14U
 #define DPT_CRC_SIZE       4U

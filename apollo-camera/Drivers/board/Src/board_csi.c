@@ -26,6 +26,10 @@ typedef struct {
 } board_csi_route_t;
 
 static const board_csi_route_t s_routes[BOARD_SENSOR_COUNT] = {
+    [BOARD_SENSOR_CAM0] = {
+        board_csi_mux_port(cam0), board_csi_mux_pin(cam0), board_csi_mux_level(cam0),
+        board_csi_vc(cam0), "cam0",
+    },
     [BOARD_SENSOR_TOF] = {
         board_csi_mux_port(tof),
         board_csi_mux_pin(tof),
