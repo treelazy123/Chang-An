@@ -47,6 +47,11 @@ docs/            # SPI 帧流服务设计、VD55G1 移植研究、L9→Apollo→
 ```
 
 ## 编译
+脚本首个参数必须选 `VL5359`（L9，实际型号 `VL53L9`，也接受全称）或 `VD55G1`。漏填会显示用法并退出。
+
+`./tools/FLASH-APOLLO.sh VD55G1 --build-only` 可编译开发固件。此配置关闭 L9 初始化和采集线程，尚未接入 VD55G1 驱动，不能输出图像。
+两种构建共用 Debug 目录。`--no-build` 会核对 Appli ELF 中的型号，旧版无标记固件需重新编译。
+直接使用 CubeIDE 时，需给 Appli 定义 `APOLLO_SENSOR=APOLLO_SENSOR_VL53L9` 或 `APOLLO_SENSOR=APOLLO_SENSOR_VD55G1`。
 
 `tools/FLASH-APOLLO.sh` 会先调用 CubeIDE headless build 自动编译 FSBL 与 Appli（无需手动打开
 CubeIDE）。它分别导入 `Appli/`、`FSBL/` 两个子工程并 `cleanBuild Debug`，编译用 ST 官方
@@ -70,10 +75,10 @@ headless build 启动器按 `环境变量 CUBEIDE` → `stm32cubeidec` → 常�
 `tools/flash_appli_gui.py` 均已自包含。
 
 ```sh
-./tools/FLASH-APOLLO.sh                # 一键: 编译 → 签名 → 烧录 (先 Appli 后 FSBL, 写完校验)
-./tools/FLASH-APOLLO.sh --build-only   # 只编译出 .elf, 不签名不烧录
-./tools/FLASH-APOLLO.sh --sign-only    # 编译 + 签名, 不碰硬件
-./tools/FLASH-APOLLO.sh --no-build     # 跳过编译, 直接用已有 .elf 签名烧录
+./tools/FLASH-APOLLO.sh VL5359                # 一键: 编译 → 签名 → 烧录 (先 Appli 后 FSBL, 写完校验)
+./tools/FLASH-APOLLO.sh VL5359 --build-only   # 只编译出 .elf, 不签名不烧录
+./tools/FLASH-APOLLO.sh VL5359 --sign-only    # 编译 + 签名, 不碰硬件
+./tools/FLASH-APOLLO.sh VL5359 --no-build     # 跳过编译, 直接用已有 .elf 签名烧录
 
 # 或用 GUI (仅标准库 tkinter, 无第三方依赖):
 python3 tools/flash_appli_gui.py

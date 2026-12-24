@@ -22,7 +22,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "vl53l9_conf.h"
+#include "board_sensor.h"
 #if FEATURE_VL53L9
 #include "tof.h"
 #endif

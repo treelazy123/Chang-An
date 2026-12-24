@@ -149,8 +149,8 @@ PB10/PB11 加上内部上拉后，I²C 逐档提速（L9 规格上限 400 kHz）
 
 ## 6. 验证流程
 
-1. Apollo 编译签名：`cd /home/kkcjy/workstation/Chang-An/apollo-camera && ./tools/FLASH-APOLLO.sh --sign-only`。
-2. 烧录：BOOT1=1 → `./tools/FLASH-APOLLO.sh --no-build` → BOOT0=0/BOOT1=0 → 断电重上电。
+1. Apollo 编译签名：`cd /home/kkcjy/workstation/Chang-An/apollo-camera && ./tools/FLASH-APOLLO.sh VL5359 --sign-only`。
+2. 烧录：BOOT1=1 → `./tools/FLASH-APOLLO.sh VL5359 --no-build` → BOOT0=0/BOOT1=0 → 断电重上电。
 3. 观察：`cd /home/kkcjy/workstation/Chang-An/changan-mesh-system && ./tools/WATCH-APOLLO-LINK.sh --no-ascii --no-clear`；首次出现状态帧前需等 patch 写入完成（慢速 I²C 可能数十秒），真实帧约 0.5 s/帧并写入 `apollo-camera/tools/figures`。WATCH 未运行时该目录不会更新，正常主机落盘看 `runtime/ugv-root/received/micro-001/latest.png`。
 4. 离线解码：`python3 changan-mesh-system/tools/dpt_decode.py <file.dpt>`，可加 `--png/--pgm/--raw`；WATCH 自测 `bash tools/WATCH-APOLLO-LINK.sh --selftest`。
 5. Host 全量测试：激活 ESP-IDF 6.1 后 `NO_PROXY=127.0.0.1,localhost uv run --locked python tools/run_tests.py`（255 tests OK）。

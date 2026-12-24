@@ -27,7 +27,7 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "vl53l9_conf.h"
+#include "board_sensor.h"
 #if FEATURE_VL53L9
 #include "tof.h"
 #endif
@@ -51,6 +51,12 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
+/* Verify the selected sensor before signing an existing ELF. */
+#if FEATURE_VL53L9
+__asm__(".ident \"ApolloSensor=VL53L9\"");
+#else
+__asm__(".ident \"ApolloSensor=VD55G1\"");
+#endif
 
 /* USER CODE END PV */
 

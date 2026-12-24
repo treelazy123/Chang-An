@@ -14,7 +14,7 @@
 |---|---|---|
 | 驱动代码 | 已在仓库：`Drivers/vl53l9`、`vl53l9-transform`、`vl53l9-port`、`Components/tof` | `ls` |
 | `Apollo_base.ioc` | **未改动**，与 main 分支逐字节一致 | `git log main..HEAD -- Apollo_base.ioc` 为空 |
-| 功能开关 `FEATURE_VL53L9` | **0（关）** | `vl53l9_conf.h` |
+| 功能开关 `FEATURE_VL53L9` | 由编译型号决定 | `board_sensor.h` |
 | 关态下 FSBL 行为 | 与 main 一致：XSPI2 → ExtMem → `BOOT_Application()` 全部执行 | `main.c` 生成区未动 |
 | CubeIDE 能否索引驱动 | 能：21 个 `.c` 用 base 自己的 22 条 include 路径做 `-fsyntax-only`，0 error | 见下面 §9 的验证记录 |
 

@@ -141,6 +141,10 @@ def ide_generated_flags(proj: str) -> tuple[str, set[str]]:
         if not template:
             fail(proj, f"{proj}/Debug 与 makefile.targets 都没有可用的编译模板。"
                        "请先用 CubeIDE 生成构建文件，再运行本脚本。")
+    # Debug/subdir.mk 可能来自上一次构建，不能固化上次的传感器型号。
+    template = re.sub(r" -DAPOLLO_SENSOR=\S+| \$\(APOLLO_SENSOR_FLAG\)", "", template)
+    if proj == "Appli":
+        template += " $(APOLLO_SENSOR_FLAG)"
     return template, known
 
 

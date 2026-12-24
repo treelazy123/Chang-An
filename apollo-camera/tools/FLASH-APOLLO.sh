@@ -10,7 +10,8 @@
 # 签名工具链复用本目录的 .env (CUBE_BIN/OBJCOPY/LOADER/MAP_BASE/PORT, 模板见 .env.example)
 # 优先级: 命令行参数 > 环境变量 > tools/.env > 系统默认目录自动探测。不依赖仓库外目录。
 #
-# 用法:  ./tools/FLASH-APOLLO.sh [选项]
+# 用法:  ./tools/FLASH-APOLLO.sh <VL5359|VD55G1> [选项]
+#   VL5359 对应 VL53L9 (L9)，VD55G1 仅开发占位，无采集
 #   --cubeide <path>      CubeIDE headless 启动器 (headless-build.sh, 默认自动探测)
 #   --no-build            跳过编译, 直接用已有 .elf 签名烧录
 #   --build-only          只编译出 .elf, 不签名不烧录
@@ -53,6 +54,14 @@ err() { echo "[ERROR] $*" >&2; exit 1; }
 info() { echo "[build_flash] $*"; }
 step() { echo; echo "==== $* ===="; }
 
+case "${1:-}" in
+  VL5359|VL53L9) SENSOR=VL53L9 ;;
+  VD55G1) SENSOR=VD55G1 ;;
+  -h|--help) awk 'NR==1{next} /^set -euo pipefail/{exit} {print}' "$0"; exit 0 ;;
+  *) err "请选择传感器：VL5359 或 VD55G1。用法：$0 <VL5359|VD55G1> [选项]" ;;
+esac
+shift
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --cubeide)    HEADLESS="$2"; shift 2 ;;
@@ -70,6 +79,7 @@ while [ $# -gt 0 ]; do
     *) err "未知参数: $1 (用 --help 查看用法)" ;;
   esac
 done
+[ "$BUILD" = 1 ] || [ "$BUILD_ONLY" = 0 ] || err "--no-build 与 --build-only 不能同时使用"
 [ "$DO_FSBL" = "1" ] || [ "$DO_APPLI" = "1" ] || err "FSBL / Appli 至少处理一个 (不要同时 --skip-fsbl --skip-appli)"
 
 # ---------- 从 tools/.env 读工具路径 (只作兜底, 已设置的变量优先) ----------
@@ -162,6 +172,14 @@ build_firmware() {
 
   # 3) 组装 import/build 参数: 只分别 import 两个子工程 (根 .project 会被 -importAll 拒收)
   local args=(-data "$BUILD_WS")
+  if [ "$DO_APPLI" = 1 ]; then
+    local -x APOLLO_SENSOR_FLAG="-DAPOLLO_SENSOR=APOLLO_SENSOR_$SENSOR"
+    args+=(-D "${APOLLO_SENSOR_FLAG#-D}")
+    info "Appli 传感器 $SENSOR"
+    if [ "$SENSOR" = VD55G1 ]; then
+      info "注意：VD55G1 尚未接入驱动，此固件不采集图像"
+    fi
+  fi
   local label=""
   [ "$DO_APPLI" = "1" ] && { args+=(-import "$CAMERA_ROOT/Appli" -cleanBuild "Apollo_base_Appli/Debug"); label="Appli"; }
   [ "$DO_FSBL"  = "1" ] && { args+=(-import "$CAMERA_ROOT/FSBL"  -cleanBuild "Apollo_base_FSBL/Debug");  label="${label:+$label+}FSBL"; }
@@ -191,8 +209,8 @@ build_firmware() {
   grep -E 'Build Finished\.' "$build_log" | grep -vE '0 errors, 0 warnings' | sed 's/^/  /' || true
 
   # 4) 校验产物
-  [ "$DO_APPLI" = "1" ] && [ -f "$APPLI_ELF" ] || err "Appli 编译后未生成 ELF: $APPLI_ELF"
-  [ "$DO_FSBL"  = "1" ] && [ -f "$FSBL_ELF"  ] || err "FSBL 编译后未生成 ELF: $FSBL_ELF"
+  [ "$DO_APPLI" = "0" ] || [ -f "$APPLI_ELF" ] || err "Appli 编译后未生成 ELF: $APPLI_ELF"
+  [ "$DO_FSBL"  = "0" ] || [ -f "$FSBL_ELF"  ] || err "FSBL 编译后未生成 ELF: $FSBL_ELF"
 }
 
 # 读 ELF/bin 向量表 (小端): 返回 SP / Reset
@@ -296,10 +314,14 @@ if [ "$BUILD" = "1" ]; then
   step "编译 FSBL + Appli"
   HEADLESS="$(resolve_headless)"
   build_firmware "$HEADLESS"
-  if [ "$BUILD_ONLY" = "1" ]; then
-    info "编译完成, 未签名未烧录 (--build-only)"
-    exit 0
-  fi
+fi
+if [ "$DO_APPLI" = 1 ]; then
+  LC_ALL=C grep -aFq "ApolloSensor=$SENSOR" "$APPLI_ELF" ||
+    err "Appli ELF 型号不匹配或缺少型号标记，请重新编译 $SENSOR"
+fi
+if [ "$BUILD_ONLY" = 1 ]; then
+  info "编译完成，未签名未烧录"
+  exit 0
 fi
 
 CUBE_BIN="$(resolve_cube_bin)"
