@@ -68,7 +68,7 @@
 ### 2.3 主机与诊断工具
 
 - `host/src/changan_ugv/nodes/image_sink.py` + `depth_render.py`：按 `(node_id, image_id)` 重组；`.dpt` 写盘后校验 CRC、渲染 216×168 深度 PNG、原子更新 `latest.png`；非法 DPT 保留原文件；图片总容量上限 256 MiB，旧文件先删。
-- `tools/WATCH-APOLLO.sh`：直接监听 C6 USB-Serial/JTAG，解析状态/DPT，实时落盘 `apollo-camera/tools/images/vl53l9_*.png`（8 倍放大 432×336），图片模式每次运行首次使用时清理旧 PNG，视频模式清理同级 `videos/` 的旧 MP4，关窗或停止 WATCH 后保存本次录像；终端显示帧率、落盘速率与数字距离网格。`--selftest` 通过。
+- `tools/WATCH-APOLLO.sh` 直接监听 C6 USB-Serial/JTAG。图片模式在终端显示帧率、落盘速率和数字距离网格，首次收到完整图片后清理旧 PNG，随后保存 432×336 深度图到 `apollo-camera/tools/images/vl53l9_*.png`。视频模式仅在点击「保存并关闭」时写入最终 MP4。点击 × 或按 Ctrl+C 丢弃本次录像，历史 MP4 保留。详见[自动识别与录像](../../changan-mesh-system/docs/image-upload.md#自动识别与录像)。
 - `tools/dpt_decode.py`：离线校验、解析 DIAG、导出 PNG/PGM/RAW。
 - `FLASH-APOLLO.sh`：`--sign-only` 编译签名；`--no-build` 烧录（BOOT1=1 烧录后 BOOT0=0/BOOT1=0 断电重上电）。
 

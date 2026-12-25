@@ -16,6 +16,7 @@
 #if APOLLO_VIDEO
 #if APOLLO_H264
 #include "apollo_h264.h"
+__asm__(".ident \"ApolloAVC=640x560\"");
 __asm__(".ident \"ApolloVideo=H264\"");
 #else
 #include "y8_preview.h"
@@ -100,7 +101,7 @@ static int send_avc(const uint8_t *data, unsigned length, uint32_t *last_send)
         payload[chunk + 1] = (uint8_t)(n >> 8);
         payload[chunk + 2] = i;
         payload[chunk + 3] = count;
-        memcpy(payload + chunk + 4, "AVC1", 4);
+        memcpy(payload + chunk + 4, "AVC2", 4);
         if (i) {
             const uint32_t period = (CAMERA_TILE_PERIOD_MS * osKernelGetTickFreq() + 999U) / 1000U;
             uint32_t elapsed = osKernelGetTickCount() - *last_send;
@@ -245,7 +246,7 @@ void camera_task(void *argument)
             const uint32_t elapsed = osKernelGetTickCount() - last_send;
             if (have_sent && elapsed < period) osDelay(period - elapsed);
             /* Arm the next snapshot while sending the completed preview.
-             * The CPU only read image since the previous invalidation. */
+             * In-place NV12 conversion already flushed the snapshot buffer. */
             int arm_rc = vd55g1_stm32_pipe_start(&image[0][0], STRIDE, WIDTH, HEIGHT);
             last_send = osKernelGetTickCount();
             have_sent = 1;

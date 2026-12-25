@@ -7,15 +7,15 @@
 #   - 本脚本从串口流中重组 DPT 帧并用 tools/dpt_decode.py 校验 CRC、
 #     解析帧参数并渲染终端 ASCII 热力图；
 #   - 每个完整深度帧或灰度帧另存为 PNG 到 apollo-camera/tools/images
-#   - 自动识别传感器和模式，图片和视频分别清理旧 PNG 和 MP4，每次运行各一次。
+#   - 自动识别传感器和模式，只清理旧 PNG，视频需点击保存并关闭。
 # 不依赖根节点、UGV Service、Wi-Fi/Mesh 或落盘文件。
 #
 # 在 changan-mesh-system 目录运行，自动识别 VD55G1 和 VL53L9。
 #   tools/WATCH-APOLLO.sh                   # 跟随固件自动选择图片或视频
 #   tools/WATCH-APOLLO.sh --image           # 保存 PNG 图片
 #   tools/WATCH-APOLLO.sh --image --preview # 保存图片并打开窗口
-#   tools/WATCH-APOLLO.sh --video           # 显示视频并保存 MP4
-#   tools/WATCH-APOLLO.sh --video --headless # 无窗口录像
+#   tools/WATCH-APOLLO.sh --video           # 显示视频，点击保存并关闭才保存 MP4
+#   tools/WATCH-APOLLO.sh --video --headless # 无窗口监控，不保存视频
 # 其他选项
 #     --port DEV        C6 USB 串口 (默认自动找 Espressif USB JTAG 串口)
 #     --interval SEC    刷新间隔秒 (默认 1)
@@ -28,7 +28,13 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-exec python3 - "$ROOT" "$@" <<'PY'
+# Some virtual environments omit Pillow while WSL's system Python has it.
+viewer_python=python3
+if ! python3 -c 'from PIL import ImageTk, Image' 2>/dev/null &&
+   /usr/bin/python3 -c 'from PIL import ImageTk, Image' 2>/dev/null; then
+  viewer_python=/usr/bin/python3
+fi
+exec "$viewer_python" - "$ROOT" "$@" <<'PY'
 import argparse
 import base64
 import fcntl
@@ -58,7 +64,7 @@ class ModeMismatch(ValueError):
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(prog="tools/WATCH-APOLLO.sh", allow_abbrev=False,
-        description="自动识别 VD55G1 / VL53L9。默认跟随固件。指定模式不匹配时报警退出，匹配后首次保存前清理 tools/images 中的旧 PNG 或 tools/videos 中的旧 MP4。")
+        description="自动识别 VD55G1 / VL53L9。默认跟随固件。指定模式不匹配时报警退出，匹配后首次保存前清理 tools/images 中的旧 PNG，视频仅点击「保存并关闭」时保存。")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--image", dest="mode", action="store_const", const="image",
                       help="要求图片固件，保存 PNG，默认在终端监控")
@@ -66,8 +72,8 @@ def parse_args(argv):
                       help="要求视频固件，录制 MP4，默认打开预览窗口")
     parser.set_defaults(mode="auto")
     display = parser.add_mutually_exclusive_group()
-    display.add_argument("--preview", action="store_true", help="打开实时预览窗口并保存")
-    display.add_argument("--headless", action="store_true", help="不打开窗口")
+    display.add_argument("--preview", action="store_true", help="打开实时预览窗口")
+    display.add_argument("--headless", action="store_true", help="不打开窗口，不保存视频")
     display.add_argument("--pipe", action="store_true", help="向标准输出发送连续 PNG 帧，日志走标准错误")
     parser.add_argument("--port", metavar="DEV", help="C6 串口，默认自动发现")
     parser.add_argument("--seconds", type=float, metavar="SEC", help="运行指定秒数后退出")
@@ -135,6 +141,7 @@ class LinkMonitor:
     def __init__(self, on_frame=None, save=False):
         self.on_frame = on_frame
         self.save = save
+        self.record_video = save and not (once or options.headless or options.pipe)
         self.prepared = set()
         self.sensor = None
         self.mode = None
@@ -191,13 +198,18 @@ class LinkMonitor:
         # change must never clear files produced during this WATCH session.
         if mode in self.prepared or not self.save or options.selftest:
             return
-        folder, suffix = (VIDEOS_DIR, ".mp4") if mode == "video" else (IMAGES_DIR, ".png")
+        if mode == "video" and not self.record_video:
+            return
+        folder = VIDEOS_DIR if mode == "video" else IMAGES_DIR
         if folder.is_symlink() or folder.parent.is_symlink():
             raise RuntimeError(f"拒绝清理符号链接目录 {folder}")
         if mode == "video":
             import shutil
             if not shutil.which("ffmpeg"):
-                raise RuntimeError("录像需要 FFmpeg，未清理旧录像")
+                raise RuntimeError("录像需要 FFmpeg")
+            self.prepared.add(mode)
+            return
+        suffix = ".png"
         folder.mkdir(parents=True, exist_ok=True)
         removed = 0
         for path in folder.iterdir():
@@ -515,9 +527,9 @@ class LinkMonitor:
         self.last_key = key
         if (sensor, mode) != (self.sensor, self.mode):
             if self.mode == "image" and mode == "video":
-                self.recorder = Recorder(VIDEOS_DIR)
+                self.recorder.start = time.monotonic()
             if self.mode == "video":
-                self.recorder.close()
+                self.recorder.end_segment()
                 if self.recorder.error:
                     raise RuntimeError(self.recorder.error)
             self.sensor, self.mode = sensor, mode
@@ -547,7 +559,8 @@ class LinkMonitor:
             if not self.save:
                 return
             if mode == "video":
-                self.recorder.submit(sensor, blob, w, h)
+                if self.record_video:
+                    self.recorder.submit(sensor, blob, w, h)
             else:
                 IMAGES_DIR.mkdir(parents=True, exist_ok=True)
                 stamp = time.strftime("%Y%m%d_%H%M%S", time.localtime(now))
@@ -570,7 +583,9 @@ class LinkMonitor:
         if not self.mode:
             return "等待识别"
         if self.mode == "video":
-            state = "已保存" if self.recorder.finished else "录像中"
+            if not self.record_video:
+                return f"{self.sensor} 仅监控，不保存视频"
+            state = "已保存" if self.recorder.finished else ("录像中" if self.recorder.worker else "未保存")
             return f"{self.sensor} {state}  {self.recorder.path or VIDEOS_DIR}  录像队列丢帧 {self.recorder.dropped}"
         return f"{self.sensor} 图片  {self.saved_last_path or IMAGES_DIR}"
 
@@ -746,13 +761,13 @@ def decode_latest(data):
         return info
     if fmt == Y8_FORMAT:
         payload = frame["payload"]
-        if payload.endswith(b"AVC1"):
+        if payload.endswith(b"AVC2"):
             chunk = len(payload) - 8
             n, index, count = struct.unpack_from("<HBB", payload, chunk)
             if not (0 <= index < count <= 4 and 0 < n <= chunk and
                     (index == count - 1 or n == chunk) and not any(payload[n:chunk])):
                 return {"error": "H.264 分片头错误"}
-            info["raw"] = {"width": 400, "height": 352}
+            info["raw"] = {"width": 640, "height": 560}
             info["avc"] = (index, count, payload[:n])
             return info
         w, h = (130, 114) if frame["payload"].endswith(b"Y8P2") else (Y8_WIDTH, Y8_HEIGHT)

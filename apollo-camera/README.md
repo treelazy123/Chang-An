@@ -1,20 +1,14 @@
 # apollo-camera — Apollo (STM32N6) 采集端
 
-`apollo-camera` 是 L9 → Apollo → C6 深度图传输链路的 **Apollo 采集端**，代码取自
-`apollo-power-deck`（一份已验证的深度图项目）的 `firmware/apollo`。
+`apollo-camera` 是 STM32N657 采集端，支持 VL53L9 深度图和 VD55G1 灰度图。项目源自 `apollo-power-deck` 的 `firmware/apollo`。已有固件时可直接查看[预览和保存](#预览和保存)。
 
 ```text
-VL53L9 (L9, ToF) --I²C 回读 (当前生效)-->  Apollo (STM32N657)  --SPI master-->  C6 (ESP32-C6)  --mesh/Wi-Fi--> 上位机/根节点
-VL53L9 (L9, ToF) --MIPI CSI (零 HS 待排查)--> Apollo (STM32N657)
+VL53L9 / VD55G1 → Apollo (STM32N657) → SPI → ESP32-C6 → USB-Serial/JTAG → WATCH
 ```
 
-- **Apollo（本目录）**：当前通过 L9 控制接口 I²C 读回深度帧（`OUTPUT_IF=I3C`，400kHz 约 2 fps），
-  重排为 100×149 DPT 载荷并封装成 DPT 帧，作为 SPI 主机发给 C6；MIPI CSI/DCMIPP 路径代码保留
-  （`TOF_USE_I2C_READBACK=0` 可切回），仍受 D-PHY 零 HS 阻塞。
-- **C6 端**：已融合进 mesh 固件，位于
-  [`changan-mesh-system/firmware/components/apollo_link/`](../changan-mesh-system/firmware/components/apollo_link/)，
-  作为 SPI 从机接收整帧，再把帧直接入队到 micro_uav 的图片上传路径
-  （`mesh/v1/nodes/<id>/image` → 根 USB 隧道 → Jetson），不再经原案例的 Wi-Fi/UDP 回传。
+- **VL53L9** 图片模式通过 I²C 读回深度帧。视频模式默认先尝试 CSI-2，采集或校验失败后回退到 I²C。WATCH 将 54×42 距离数据渲染为 432×336 伪彩图。
+- **VD55G1** 通过 CSI-2 采集 804×704 灰度图片。视频可选择 130×114 单包灰度或 640×560 H.264 硬编码。
+- **C6** 通过 [apollo_link](../changan-mesh-system/firmware/components/apollo_link/) 接收 SPI 数据。WATCH 直接读取 C6 的 USB 串口，无需启动 Mesh 或 UGV Service。独立的 Mesh 图片上传流程见[图片上传文档](../changan-mesh-system/docs/image-upload.md)。
 - **链路状态、已确认事实、实验排除与验证流程**：见
   [`docs/l9-apollo-c6-link-status.md`](docs/l9-apollo-c6-link-status.md)（2026-12-21 合并原根目录
   `confirmed.md` 与 `problem.md`）。
@@ -52,9 +46,8 @@ docs/            # SPI 帧流服务设计、VD55G1 移植研究、L9→Apollo→
 `./tools/FLASH-APOLLO.sh VD55G1 --image --build-only` 可编译 VD55G1 固件。此配置使用 Pipe1 采集 804×704 Y8，按 18 行分片，经 SPI 和 C6 USB 发送给 WATCH-APOLLO.sh。
 省略模式参数等同于 `--image`。两个传感器都支持 `--image` 和 `--video`，两种模式互斥。默认同时编译 Appli 和 FSBL。
 各模式共用 Debug 目录。`--no-build` 会核对 Appli ELF 中的型号和模式，旧版无标记固件需重新编译。
-运行 `../changan-mesh-system/tools/WATCH-APOLLO.sh` 自动识别四种模式，视频默认弹窗，图片加 `--preview` 打开窗口。图片和录像分别保存在 `tools/images/` 和 `tools/videos/`，WATCH 指定的模式必须与固件匹配，否则报警退出。收到首个匹配的完整帧后才清理对应目录的旧 PNG 或旧 MP4。关闭视频窗口或停止 WATCH 会同时退出并保存本次录像。录像需要 FFmpeg 和 libx264rgb。详见[自动识别与录像](../changan-mesh-system/docs/image-upload.md#自动识别与录像)。
 
-直接使用 CubeIDE 时，视频模式还需定义 `APOLLO_VIDEO=1`。给 Appli 定义 `APOLLO_SENSOR=APOLLO_SENSOR_VL53L9` 或 `APOLLO_SENSOR=APOLLO_SENSOR_VD55G1`。
+直接使用 CubeIDE 时，给 Appli 定义 `APOLLO_SENSOR=APOLLO_SENSOR_VL53L9` 或 `APOLLO_SENSOR=APOLLO_SENSOR_VD55G1`。视频模式还需定义 `APOLLO_VIDEO=1`。仅 VD55G1 的 640×560 硬编码模式需要额外定义 `APOLLO_H264=1`。
 
 `tools/FLASH-APOLLO.sh` 会先调用 CubeIDE headless build 自动编译 FSBL 与 Appli（无需手动打开
 CubeIDE）。它分别导入 `Appli/`、`FSBL/` 两个子工程并 `cleanBuild Debug`，编译用 ST 官方
@@ -82,7 +75,7 @@ headless build 启动器按 `环境变量 CUBEIDE` → `stm32cubeidec` → 常�
 ./tools/FLASH-APOLLO.sh VL53L9 --video       # L9 伪彩深度视频
 ./tools/FLASH-APOLLO.sh VD55G1 --image       # 全分辨率灰度图
 ./tools/FLASH-APOLLO.sh VD55G1 --video       # 快速预览
-./tools/FLASH-APOLLO.sh VD55G1 --video --h264  # 400×352 VENC 硬编码试验，使用新版 WATCH
+./tools/FLASH-APOLLO.sh VD55G1 --video --h264  # 640×560 VENC 硬编码试验，使用新版 WATCH
 ./tools/FLASH-APOLLO.sh VL5359 --build-only   # 只编译出 .elf, 不签名不烧录
 ./tools/FLASH-APOLLO.sh VL5359 --sign-only    # 编译 + 签名, 不碰硬件
 ./tools/FLASH-APOLLO.sh VL5359 --no-build     # 跳过编译, 直接用已有 .elf 签名烧录
@@ -96,6 +89,19 @@ FSBL 写 `0x70000000`，Appli 写 `0x70100000`；Appli 擦除不会触碰 NOR �
 烧完断电重上电，启动链为 BootROM → FSBL(SRAM2) → Appli(XIP@NOR 0x70100400)。
 
 工具路径优先级：命令行参数 > 环境变量 > `tools/.env` > 默认目录自动探测。
+
+## 预览和保存
+
+在 `apollo-camera/` 下运行以下命令。WATCH 自动识别传感器和固件模式。仅更新电脑端预览或录像功能无需重烧固件。
+
+```bash
+../changan-mesh-system/tools/WATCH-APOLLO.sh
+```
+
+- **图片**默认在终端监控，加 `--preview` 可打开窗口。收到第一张完整图片后会清理 `tools/images/` 下的旧 PNG，再自动保存新图片。
+- **视频**默认打开预览窗口。点击右下角「保存并关闭」将录像保存到 `tools/videos/`。点击 ×、按 Esc 或 Ctrl+C 会丢弃本次录像，保留历史 MP4。
+
+窗口需要 Tk，录像需要带 libx264 的 FFmpeg。模式选择、无窗口监控和旧录像绿屏处理见[自动识别与录像](../changan-mesh-system/docs/image-upload.md#自动识别与录像)。
 
 ## Apollo ↔ C6 SPI
 

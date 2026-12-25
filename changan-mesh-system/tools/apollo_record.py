@@ -1,4 +1,4 @@
-"""Write silent, lossless RGB MP4 segments without blocking the serial receiver."""
+"""Write silent H.264 MP4 segments without blocking the serial receiver."""
 import queue
 import subprocess
 import threading
@@ -9,6 +9,7 @@ from datetime import datetime
 class Recorder:
     def __init__(self, directory):
         self.directory = directory
+        self.pending = []
         self.jobs = queue.Queue(maxsize=32)
         self.worker = None
         self.path = None
@@ -45,9 +46,7 @@ class Recorder:
                 raise RuntimeError("FFmpeg 结束超时")
         if code:
             raise RuntimeError(f"FFmpeg 退出码 {code}，请检查编码器和磁盘空间")
-        if not self.error:
-            self.temporary.rename(self.path)
-            self.finished = True
+
 
     def _start(self, now, key):
         sensor, width, height = key
@@ -60,10 +59,14 @@ class Recorder:
         # A black lead-in accounts for waiting for the first valid frame.
         delay = round((now - self.start) * self.hz)
         self.temporary = path.with_suffix(".mp4.part")
+        self.pending.append((self.temporary, path))
         self.proc = subprocess.Popen([
             "ffmpeg", "-hide_banner", "-loglevel", "error", "-n",
             "-probesize", "32", "-analyzeduration", "1", "-f", "image2pipe", "-framerate", str(self.hz), "-c:v", "png",
-            "-i", "pipe:0", "-an", "-vf", f"tpad=start={delay}:start_mode=add", "-c:v", "libx264rgb", "-crf", "0",
+            "-i", "pipe:0", "-an",
+            # 4:2:0 needs even dimensions, including legacy 140x105 frames.
+            "-vf", f"pad=ceil(iw/2)*2:ceil(ih/2)*2,tpad=start={delay}:start_mode=add",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "15",
             "-preset", "ultrafast", "-threads", "2", "-g", str(self.hz * 2),
             "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", str(self.temporary)
         ], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, bufsize=0, start_new_session=True)
@@ -107,7 +110,7 @@ class Recorder:
                     self.last_index = index
                 self.last_png = png
         except FileNotFoundError as exc:
-            self.error = f"{exc}，录像需要 FFmpeg 和 libx264rgb"
+            self.error = f"{exc}，录像需要 FFmpeg 和 libx264"
         except Exception as exc:
             self.error = str(exc)
         finally:
@@ -116,7 +119,7 @@ class Recorder:
             except Exception as exc:
                 self.error = str(exc)
 
-    def close(self):
+    def end_segment(self):
         if self.worker is None:
             return
         while self.worker.is_alive():
@@ -127,3 +130,16 @@ class Recorder:
                 continue
         self.worker.join()
         self.worker = None
+        self.start = time.monotonic()
+
+    def close(self, save=False):
+        self.end_segment()
+        try:
+            if save and not self.error and self.pending:
+                for temporary, path in self.pending:
+                    temporary.rename(path)
+                self.finished = True
+        finally:
+            for temporary, _ in self.pending:
+                temporary.unlink(missing_ok=True)
+            self.pending.clear()

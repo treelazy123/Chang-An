@@ -152,37 +152,59 @@ Apollo 当前试验配置以 `CAMERA_TILE_PERIOD_MS=30U` 控制相邻分片起�
 
 ## 自动识别与录像
 
-在仓库根目录选择一条命令更新 Apollo。默认模式为 `--image`，两种模式互斥。默认完整编译、签名、烧录并校验 Appli 和 FSBL，现有支持格式 3、4、5 的 C6 无需更新。
+仅更新电脑端 WATCH 或处理旧录像无需重烧固件。需要切换传感器或采集模式时，在仓库根目录选择一条命令更新 Apollo。默认模式为 `--image`，两种模式互斥。默认完整编译、签名、烧录并校验 Appli 和 FSBL，现有支持格式 3、4、5 的 C6 无需更新。
 
 | Apollo 命令 | 自动识别依据 | WATCH 输出 |
 |---|---|---|
 | `apollo-camera/tools/FLASH-APOLLO.sh VD55G1 --image` | 格式 5，集齐 40 片 | 804×704 灰度 PNG |
 | `apollo-camera/tools/FLASH-APOLLO.sh VD55G1 --video` | 格式 4，单包灰度 | 130×114 灰度 MP4 |
+| `apollo-camera/tools/FLASH-APOLLO.sh VD55G1 --video --h264` | 格式 4，分片标记 `AVC2` | 640×560 灰度 MP4 |
 | `apollo-camera/tools/FLASH-APOLLO.sh VL53L9 --image` | 格式 3，未标记视频 | 432×336 伪彩深度 PNG |
-| `apollo-camera/tools/FLASH-APOLLO.sh VL53L9 --video` | 格式 3，DIAG 末尾标记 VC 或 V2 | 432×336 伪彩深度 MP4 |
+| `apollo-camera/tools/FLASH-APOLLO.sh VL53L9 --video` | 格式 3，DIAG 末尾标记 `VC`、`V2` 或旧版 `V1` | 432×336 伪彩深度 MP4 |
 
-统一入口为 `tools/WATCH-APOLLO.sh`。默认按固件自动保存。窗口预览、无窗口监控和管道输出都会同时保存文件。`--image` 和 `--video` 互斥，用于校验接收到的固件模式。若模式不符，WATCH 会显示传感器、实际模式和建议参数，以退出码 2 停止。旧 LINK 和 VIDEO 脚本仍可使用。以下命令在 `changan-mesh-system/` 下执行，同一串口一次只运行一个 WATCH。
+统一使用 `tools/WATCH-APOLLO.sh`。旧 LINK 命令直接换成此脚本并保留参数，旧 VIDEO 命令改用 `tools/WATCH-APOLLO.sh --video`。默认跟随固件，图片自动保存，视频手动保存。`--image` 和 `--video` 互斥，用于校验接收到的固件模式。若模式不符，WATCH 会显示传感器、实际模式和建议参数，以退出码 2 停止。以下命令在 `changan-mesh-system/` 下执行，同一串口一次只运行一个 WATCH。
 
 ```bash
 tools/WATCH-APOLLO.sh                           # 自动识别，视频模式自动弹窗
-tools/WATCH-APOLLO.sh --preview                # 自动保存，带窗口
+tools/WATCH-APOLLO.sh --preview                # 打开预览窗口
 tools/WATCH-APOLLO.sh --image                  # 要求图片模式，保存 PNG
-tools/WATCH-APOLLO.sh --video                         # 要求视频模式，录像并显示窗口
-tools/WATCH-APOLLO.sh --video --headless --seconds 60 # 无窗口录像
+tools/WATCH-APOLLO.sh --video                         # 预览视频，手动保存
+tools/WATCH-APOLLO.sh --video --headless --seconds 60 # 仅监控，不保存视频
 tools/WATCH-APOLLO.sh --video --pipe | ffplay -loglevel error -f png_pipe -framerate 15 -i pipe:0
 ```
 
-**启动前请备份要保留的文件。** 图片模式会清理 `apollo-camera/tools/images/` 中的旧 PNG，视频模式会清理 `apollo-camera/tools/videos/` 中的旧 MP4。仅在模式校验通过且收到完整帧后清理，参数错误或首帧模式不匹配时保留历史文件。每次运行每个目录只清理一次，跳过其他扩展名、子目录和符号链接。
+### 保存与退出
 
-视频默认打开实时窗口。关窗、按 Esc、终端 Ctrl+C、收到 SIGTERM 或达到指定时长都会停止 WATCH、关闭预览并完成录像。运行中编码到 `.mp4.part`，编码器正常退出后改名为 `.mp4`。等待首帧的时间用黑屏表示，收到过画面后断流会保持上一帧，不因超时切段。全程无有效帧则不生成空录像。传感器或输出模式改变时会结束当前文件，不同来源分开保存。`--headless`、`--pipe` 和 `--once` 不弹窗。
+**图片模式会清理旧 PNG。** 每次运行首次收到匹配的完整图片时，WATCH 清理 `apollo-camera/tools/images/` 下的旧 PNG，再自动保存新图片。请提前备份。子目录、符号链接和其他扩展名的文件保留。
 
-录像需要 FFmpeg 的 libx264rgb，使用无损 RGB 编码和分片 MP4。录像按单调时钟在固定播放时间轴上保持前一帧，播放帧率不代表实际采集频率。主机编码过慢时会丢弃排队溢出的帧。窗口使用 tkinter，只显示最新帧。管道输出无时间戳的连续 PNG，日志走标准错误。
+VD55G1 和 VL53L9 共用视频窗口。预览期间，WATCH 将录像暂存为 `.mp4.part`，保留已有 MP4。
 
-VD55G1 通过 CSI-2 采集 804×704，按区域均值缩为 130×114。格式 4 的载荷前 14820 字节存储灰度，末四字节为 `Y8P2`，中间补零。旧格式 4 仍按 140×105 解码。快照与上一帧 SPI 发送重叠，发送间隔至少 50 ms。图片模式保留原分辨率。
+| 视频操作 | 结果 |
+|---|---|
+| 点击右下角「保存并关闭」 | 将本次有效片段保存到 `apollo-camera/tools/videos/`，不同来源分开保存 |
+| 点击 ×、按 Esc 或 Ctrl+C | 退出并删除本次临时录像 |
+| 收到 SIGTERM 或达到 `--seconds` 指定时长 | 同样丢弃本次录像 |
+| 使用 `--headless`、`--pipe` 或 `--once` | 不打开窗口，不保存视频 |
+
+窗口使用 Tk，只显示最新帧。`--pipe` 向标准输出发送无时间戳的连续 PNG，日志写入标准错误。等待首帧的时间在录像中显示为黑屏，断流时保持上一帧。全程没有有效帧时不生成录像。
+
+### 播放兼容性
+
+电脑端使用 FFmpeg 的 libx264 将预览画面编码为 H.264 视频（`yuv420p`，CRF 15，有损压缩），封装为分片 MP4。两款摄像头使用相同的录像格式。烧录参数 `--h264` 只控制 VD55G1 向 C6 传输画面的方式。
+
+部分播放器播放旧版 RGB 4:4:4 录像时可能出现绿屏。如果同一段录像在 WATCH 预览时正常，可用以下命令生成兼容副本。将 `old.mp4` 换成原文件路径，`-n` 可防止覆盖已有输出。
+
+```bash
+ffmpeg -n -i old.mp4 -vf 'pad=ceil(iw/2)*2:ceil(ih/2)*2' -c:v libx264 -crf 15 -pix_fmt yuv420p -movflags +faststart compatible.mp4
+```
+
+### 采集与帧率
+
+VD55G1 通过 CSI-2 采集 804×704，按区域均值缩为 130×114。格式 4 的载荷前 14820 字节存储灰度，末四字节为 `Y8P2`，中间补零。旧格式 4 仍按 140×105 解码，保存 MP4 时在底部补一行至 140×106。快照与上一帧 SPI 发送重叠，发送间隔至少 50 ms。图片模式保留原分辨率。
 
 L9 视频优先尝试 CSI-2。采集失败或帧校验不通过时，本次运行切换到 I²C。编译时可通过 `APOLLO_L9_TRY_CSI=0` 跳过尝试。载荷偏移 14742–14797 保留 DIAG，14798–14799 为受 CRC32 保护的模式标记。图片保留零值，旧版视频为 `V1`，CSI-2 视频为 `VC`。I²C 视频为 `V2`，只读 4536 字节原始距离和 100 字节元数据。幅度、环境光、DSS 区域填零，解码器返回 None。两种新视频都跳过板上标定后处理，`tof_get_depth()` 返回 NULL。需要完整读回和板上标定时使用图片模式。主机仍按 54×42 原始距离生成 432×336 伪彩视频。
 
-实测时分别观察 WATCH 接收帧率、跳号、USB 丢帧、坏包、录像队列丢帧和 C6 的 bad_len、bad_crc、usb_err 增量。录像时间轴按灰度 30 Hz、深度 20 Hz 保存。窗口帧率按实际收到的完整帧计算。
+实测时分别观察 WATCH 接收帧率、跳号、USB 丢帧、坏包、录像队列丢帧和 C6 的 bad_len、bad_crc、usb_err 增量。录像时间轴按灰度 30 Hz、深度 20 Hz 保存。窗口帧率按实际收到的完整帧计算，可能低于录像播放帧率。主机编码过慢时会丢弃队列溢出的帧。
 
 ### VD55G1 H.264 硬编码试验
 
@@ -193,8 +215,8 @@ apollo-camera/tools/FLASH-APOLLO.sh VD55G1 --video --h264
 changan-mesh-system/tools/WATCH-APOLLO.sh --video
 ```
 
-Apollo 使用 STM32N657 VENC 硬件编码，原始 804×704 画面左右各裁 2 列，2×2 均值下采样至 400×352。输入为灰度转 NV12，色度固定为中性值。QP 为 26，目标上限 20 帧/秒。每 10 帧发送一个带 SPS、PPS 的 IDR。复杂场景可能需要多包，实际帧率会降低。原始距离和静态图片不使用 H.264。
+Apollo 使用 STM32N657 VENC 硬件编码，原始 804×704 画面四边各裁 2 像素，按面积加权缩放至 640×560。编码器使用单参考缓冲，在快照缓冲内原地转换为 NV12，色度固定为中性值。QP 为 24，目标上限 20 帧/秒。每 10 帧发送一个带 SPS、PPS 的 IDR。复杂场景可能需要多包，实际帧率会降低。原始距离和静态图片不使用 H.264。
 
-SPI 仍使用格式 4。每包载荷的前 14892 字节存放 Annex B 数据，未用部分补零，末 8 字节按小端 `<HBB4s` 存放本片长度、从 0 起的片号、片数及 `AVC1`。同一帧的各片共享序号和时间戳，最多 4 片。包长和 CRC32 保持原样，压缩主要用于在相同包长内传输更多像素。C6 统计的包速率可能高于画面更新率。
+SPI 仍使用格式 4。每包载荷的前 14892 字节存放 Annex B 数据，未用部分补零，末 8 字节按小端 `<HBB4s` 存放本片长度、从 0 起的片号、片数及 `AVC2`。同一帧的各片共享序号和时间戳，最多 4 片。包长和 CRC32 保持原样，压缩主要用于在相同包长内传输更多像素。C6 统计的包速率可能高于画面更新率。
 
-WATCH 自动识别，使用常驻 FFmpeg 解码。新接入或缺帧后等待带参数集的关键帧，关窗或停止时按原有时间轴完成 MP4。录像保留解码画面，不能恢复 H.264 压缩已损失的细节。首次匹配的完整画面仍会触发旧录像清理，请提前备份。启动失败时检查 VENC 初始化或编码错误。可重新烧录 `apollo-camera/tools/FLASH-APOLLO.sh VD55G1 --video` 恢复 130×114 单包模式。
+WATCH 自动识别，使用常驻 FFmpeg 解码。新接入或缺帧后等待带参数集的关键帧，点击「保存并关闭」时按原有时间轴完成 MP4。录像保留解码画面，不能恢复 H.264 压缩已损失的细节。启动失败时检查 VENC 初始化或编码错误。可重新烧录 `apollo-camera/tools/FLASH-APOLLO.sh VD55G1 --video` 恢复 130×114 单包模式。

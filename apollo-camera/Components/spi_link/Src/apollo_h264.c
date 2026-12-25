@@ -6,10 +6,13 @@
 #include "ewl.h"
 #include <string.h>
 
-enum { W = 400, H = 352, GOP = 10, AVC_PREFIX = 512, OUTPUT = 56 * 1024 };
+#include "avc_hd.h"
+enum { W = 640, H = 560, QP = 24, POOL_KB = 840 };
+_Static_assert(W * H * 3 / 2 <= 704 * 832, "NV12 exceeds snapshot buffer");
+_Static_assert((W * H * 3 / 2) % 32 == 0, "cache line alignment");
+enum { GOP = 10, AVC_PREFIX = 512, OUTPUT = 56 * 1024 };
 static struct {
-    uint8_t pool[640 * 1024];
-    uint8_t nv12[W * H * 3 / 2];
+    uint8_t pool[POOL_KB * 1024];
     uint8_t stream[AVC_PREFIX + OUTPUT];
 } shared __attribute__((aligned(32)));
 static uint32_t used;
@@ -59,7 +62,8 @@ int apollo_h264_init(void)
     if (LL_VENC_IS_VENCRAM_SYSTEM_ACCESSIBLE()) return -2;
     LL_VENC_Init();
     H264EncConfig config = {
-        .streamType = H264ENC_BYTE_STREAM, .viewMode = H264ENC_BASE_VIEW_DOUBLE_BUFFER,
+        .streamType = H264ENC_BYTE_STREAM,
+        .viewMode = H264ENC_BASE_VIEW_SINGLE_BUFFER,
         .width = W, .height = H, .level = H264ENC_LEVEL_3,
         .frameRateNum = 20, .frameRateDenom = 1, .refFrameAmount = 1
     };
@@ -74,13 +78,10 @@ int apollo_h264_init(void)
     if (H264EncGetRateCtrl(encoder, &rate) != H264ENC_OK) return -6;
     rate.pictureSkip = rate.pictureRc = rate.mbRc = rate.hrd = 0;
     rate.gopLen = GOP;
-    rate.qpHdr = 26;
+    rate.qpHdr = QP;
     rate.intraQpDelta = 0;
     rate.longTermPicRate = 0;
     if (H264EncSetRateCtrl(encoder, &rate) != H264ENC_OK) return -7;
-    memset(shared.nv12 + W * H, 128, W * H / 2);
-    input.busLuma = (ptr_t)shared.nv12;
-    input.busChromaU = input.busChromaV = (ptr_t)(shared.nv12 + W * H);
     input.pOutBuf = (u32 *)(void *)(shared.stream + AVC_PREFIX);
     input.busOutBuf = (ptr_t)input.pOutBuf;
     input.outBufSize = OUTPUT;
@@ -95,17 +96,15 @@ int apollo_h264_init(void)
 
 void apollo_h264_request_idr(void) { since_idr = 0; }
 
-int apollo_h264_encode(const uint8_t image[704][832], const uint8_t **access_unit)
+int apollo_h264_encode(uint8_t image[704][832], const uint8_t **access_unit)
 {
-    /* Center crop two columns per side, average 2x2, map full-range Y8
-     * into limited-range luma. The neutral chroma plane never changes. */
-    for (unsigned y = 0; y < H; ++y) {
-        const uint8_t *a = image[2*y] + 2, *b = image[2*y+1] + 2;
-        for (unsigned x = 0; x < W; ++x) {
-            unsigned sum = a[2*x] + a[2*x+1] + b[2*x] + b[2*x+1];
-            shared.nv12[y*W+x] = 16U + (sum * 219U + 510U) / 1020U;
-        }
-    }
+    /* Snapshot DMA has stopped. Finish all CPU writes and evict dirty lines
+     * before VENC reads this buffer and before the next capture reuses it. */
+    uint8_t *nv12 = (uint8_t *)(void *)image;
+    avc_hd_nv12(nv12);
+    SCB_CleanInvalidateDCache_by_Addr((void *)nv12, W * H * 3 / 2);
+    input.busLuma = (ptr_t)nv12;
+    input.busChromaU = input.busChromaV = (ptr_t)(nv12 + W * H);
     __DSB();
     input.codingType = since_idr ? H264ENC_PREDICTED_FRAME : H264ENC_INTRA_FRAME;
     H264EncOut out = {0};

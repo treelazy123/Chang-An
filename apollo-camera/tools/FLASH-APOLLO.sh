@@ -5,7 +5,7 @@
 # 以下命令均完整编译、签名、烧录并校验 FSBL 和 Appli。
 #   ./tools/FLASH-APOLLO.sh VD55G1 --image   # 高清灰度图片，804×704
 #   ./tools/FLASH-APOLLO.sh VD55G1 --video   # 灰度视频，130×114
-#   ./tools/FLASH-APOLLO.sh VD55G1 --video --h264  # VENC 400×352，需新版 WATCH
+#   ./tools/FLASH-APOLLO.sh VD55G1 --video --h264  # VENC 640×560，需新版 WATCH
 #   ./tools/FLASH-APOLLO.sh VL53L9 --image   # L9 深度图片
 #   ./tools/FLASH-APOLLO.sh VL53L9 --video   # L9 伪彩深度视频
 # 省略模式时默认使用 --image。四种模式共用支持格式 3、4、5 的 C6 固件。
@@ -207,7 +207,7 @@ build_firmware() {
       if [ "$H264" = 1 ]; then
         APOLLO_SENSOR_FLAG+=" -DAPOLLO_H264=1"
         args+=(-D APOLLO_H264=1)
-        info "VD55G1 → STM32N6 VENC H.264 400×352"
+        info "VD55G1 → STM32N6 VENC H.264 640×560"
       elif [ "$SENSOR" = VD55G1 ]; then
         info "VD55G1 RAW8 → 130×114 单包视频预览"
       else
@@ -357,6 +357,9 @@ if [ "$DO_APPLI" = 1 ]; then
     err "Appli ELF 型号不匹配或缺少型号标记，请重新编译 $SENSOR"
   elf_mode=--image
   if LC_ALL=C grep -aEq "ApolloVideo=(Y8|L9|H264)" "$APPLI_ELF"; then elf_mode=--video; fi
+  if [ "$H264" = 1 ] && ! LC_ALL=C grep -aFq "ApolloAVC=640x560" "$APPLI_ELF"; then
+    err "Appli ELF 缺少 640×560 标记，请重新编译"
+  fi
   elf_h264=0
   if LC_ALL=C grep -aFq "ApolloVideo=H264" "$APPLI_ELF"; then elf_h264=1; fi
   [ "$H264" = "$elf_h264" ] || err "Appli ELF 与 --h264 选项不匹配，请重新编译"

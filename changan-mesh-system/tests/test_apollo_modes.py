@@ -29,6 +29,24 @@ def usb(seq, data):
     return "".join(f"I (1) apollo_link: {line}\r\n" for line in lines).encode()
 
 
+def simulate_window(tools):
+    """Exercise the viewer loop without a display in the isolated script copy."""
+    with (tools / "apollo_video.py").open("a") as module:
+        module.write("""
+def window(stop, save_and_close):
+    from pathlib import Path
+    button = Path(__file__).with_suffix(".click")
+    class Stub:
+        def winfo_width(self): return 1
+        def winfo_height(self): return 1
+        def destroy(self): pass
+        def update(self):
+            if button.exists():
+                save_and_close()
+    return Stub(), Stub(), lambda data: None
+""")
+
+
 @unittest.skipUnless(os.name == "posix", "requires a POSIX pseudo-terminal")
 class WatchModeValidation(unittest.TestCase):
     def test_unknown_mode(self):
@@ -89,7 +107,7 @@ class WatchModeValidation(unittest.TestCase):
 @unittest.skipUnless(os.name == "posix" and shutil.which("ffmpeg") and shutil.which("ffprobe"),
                      "requires a POSIX pseudo-terminal and FFmpeg")
 class ApolloModes(unittest.TestCase):
-    def test_video_sigint_keeps_one_recording_across_stall(self):
+    def test_video_sigint_discards_recording_across_stall(self):
         import pty
         import termios
         with tempfile.TemporaryDirectory() as tmp:
@@ -102,11 +120,12 @@ class ApolloModes(unittest.TestCase):
             videos.mkdir(parents=True)
             (videos / "old.mp4").touch()
             (videos / "keep.txt").touch()
+            simulate_window(tools)
             master, slave = pty.openpty()
             self.addCleanup(os.close, master)
             self.addCleanup(os.close, slave)
             with subprocess.Popen(["bash", str(tools / "WATCH-APOLLO.sh"), "--video",
-                                   "--port", os.ttyname(slave), "--headless", "--seconds", "10"],
+                                   "--port", os.ttyname(slave), "--seconds", "10"],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as proc:
                 for _ in range(150):
                     if termios.tcgetattr(slave)[3] == 0:
@@ -118,17 +137,13 @@ class ApolloModes(unittest.TestCase):
                 time.sleep(3.3)
                 os.write(master, usb(2, packet(4, 2, bytes([90])*14700)))
                 time.sleep(0.3)
-                self.assertFalse(list(videos.glob("*.mp4")))
+                self.assertTrue(list(videos.glob("*.part")))
                 proc.send_signal(signal.SIGINT)
                 _, err = proc.communicate(timeout=15)
                 self.assertEqual(proc.returncode, 0, err.decode())
             self.assertTrue((videos / "keep.txt").exists())
             self.assertFalse(list(videos.glob("*.part")))
-            video, = videos.glob("*.mp4")
-            duration = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
-                                                "format=duration", "-of", "csv=p=0", str(video)])
-            self.assertGreater(float(duration), 3.3)
-            self.assertLess(float(duration), 6)
+            self.assertEqual(list(videos.glob("*.mp4")), [videos / "old.mp4"])
 
     def test_auto_switch_and_finalize(self):
         import pty
@@ -146,11 +161,12 @@ class ApolloModes(unittest.TestCase):
             videos = media / "videos"
             videos.mkdir()
             (videos / "old.mp4").write_bytes(b"history")
+            simulate_window(tools)
             master, slave = pty.openpty()
             self.addCleanup(os.close, master)
             self.addCleanup(os.close, slave)
             with subprocess.Popen(["bash", str(tools / "WATCH-APOLLO.sh"),
-                                   "--port", os.ttyname(slave), "--headless", "--no-ascii", "--seconds", "3"],
+                                   "--port", os.ttyname(slave), "--no-ascii", "--seconds", "6"],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as proc:
                 for _ in range(150):
                     if termios.tcgetattr(slave)[3] == 0:
@@ -181,13 +197,15 @@ class ApolloModes(unittest.TestCase):
                 time.sleep(0.1)
                 send(4, 3, bytes([231])*14700, corrupt=True)
                 send(4, 4, packed(81))
+                time.sleep(0.5)
+                (tools / "apollo_video.click").touch()
                 _, err = proc.communicate(timeout=15)
                 self.assertEqual(proc.returncode, 0, err.decode())
             self.assertFalse((images / "old.png").exists())
             self.assertEqual((images / "keep.txt").read_bytes(), b"keep")
-            self.assertFalse((videos / "old.mp4").exists())
+            self.assertEqual((videos / "old.mp4").read_bytes(), b"history")
             self.assertEqual(len(list(images.glob("*.png"))), 2)
-            self.assertEqual(len(list(videos.glob("*.mp4"))), 2)
+            self.assertEqual(len(list(videos.glob("*.mp4"))), 3)
             for sensor, dims, video_dims in (("vd55g1", (804, 704), (130, 114)),
                                              ("vl53l9", (432, 336), (432, 336))):
                 image, = images.glob(sensor + "_*.png")
@@ -195,10 +213,11 @@ class ApolloModes(unittest.TestCase):
                 video, = (media / "videos").glob(sensor + "_*.mp4")
                 probe = subprocess.check_output([
                     "ffprobe", "-v", "error", "-count_frames", "-show_entries",
-                    "stream=width,height,nb_read_frames", "-of", "csv=p=0", str(video)])
-                width, height, count = map(int, probe.strip().split(b","))
-                self.assertEqual((width, height), video_dims)
-                self.assertGreaterEqual(count, 2)
+                    "stream=width,height,pix_fmt,nb_read_frames", "-of", "csv=p=0", str(video)])
+                width, height, fmt, count = probe.strip().split(b",")
+                self.assertEqual(fmt, b"yuv420p")
+                self.assertEqual((int(width), int(height)), video_dims)
+                self.assertGreaterEqual(int(count), 2)
 
     def test_h264_binary_join_loss_and_recording(self):
         import pty
@@ -207,7 +226,7 @@ class ApolloModes(unittest.TestCase):
         # IDR every five frames. Split the encoder output at AUD boundaries,
         # then remove the AUD like VENC's bare Annex B access units.
         stream = subprocess.check_output([
-            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=400x352:rate=20",
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x560:rate=20",
             "-frames:v", "20", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12",
             "-tune", "zerolatency", "-x264-params", "aud=1:keyint=5:scenecut=0",
             "-f", "h264", "-"])
@@ -220,11 +239,12 @@ class ApolloModes(unittest.TestCase):
             tools.mkdir(parents=True)
             for name in ("WATCH-APOLLO.sh", "dpt_decode.py", "apollo_record.py", "apollo_video.py"):
                 shutil.copy(TOOLS / name, tools)
+            simulate_window(tools)
             master, slave = pty.openpty()
             self.addCleanup(os.close, master)
             self.addCleanup(os.close, slave)
             with subprocess.Popen([str(tools / "WATCH-APOLLO.sh"), "--port", os.ttyname(slave),
-                                   "--video", "--headless", "--seconds", "3"],
+                                   "--video", "--seconds", "6"],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as proc:
                 for _ in range(150):
                     if termios.tcgetattr(slave)[3] == 0:
@@ -239,12 +259,14 @@ class ApolloModes(unittest.TestCase):
                         if seq == 10 and index == 1:
                             continue  # drop one fragment of the next keyframe
                         chunk = unit[index*14892:(index+1)*14892]
-                        trailer = struct.pack("<HBB4s", len(chunk), index, count, b"AVC1")
+                        trailer = struct.pack("<HBB4s", len(chunk), index, count, b"AVC2")
                         data = packet(4, seq, chunk.ljust(14892, b"\0") + trailer)
                         for pos in range(0, len(data), 512):
                             part = data[pos:pos+512].replace(b"\x1b", b"\x1b;").replace(b"\n", b"\x1b*")
                             os.write(master, b"\n\0Y5" + bytes([64 + pos//512]) + part + b"\n")
                     time.sleep(.05)
+                time.sleep(0.5)
+                (tools / "apollo_video.click").touch()
                 _, err = proc.communicate(timeout=12)
                 log = err.decode()
                 self.assertEqual(proc.returncode, 0, log)
@@ -254,7 +276,7 @@ class ApolloModes(unittest.TestCase):
                 self.assertIn("录像队列丢帧 0", log)
             video, = (Path(tmp) / "apollo-camera/tools/videos").glob("*.mp4")
             probe = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
-                                             "stream=width,height", "-of", "csv=p=0", str(video)])
-            self.assertEqual(probe.strip(), b"400,352")
+                                             "stream=width,height,pix_fmt", "-of", "csv=p=0", str(video)])
+            self.assertEqual(probe.strip(), b"640,560,yuv420p")
             subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", str(video),
                             "-f", "null", "-"], check=True)
