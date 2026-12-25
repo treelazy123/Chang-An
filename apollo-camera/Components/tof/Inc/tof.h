@@ -53,7 +53,7 @@ uint32_t tof_get_spi_failed(void);
 
 /**
   * @brief 深度图（毫米，float）与像素数。
-  * @return 深度图首地址；尚未出帧时为 NULL
+  * @return 深度图首地址；尚未出帧或快速视频模式下为 NULL
   */
 const float *tof_get_depth(void);
 uint16_t     tof_get_resolution(void);

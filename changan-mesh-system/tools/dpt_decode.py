@@ -22,7 +22,7 @@ binning the Apollo firmware transmits (binning 2), it lays out as:
     [4536..9071]  amplitude 2268 x u16 LE
     [9072..13607] ambient   2268 x u16 LE
     [13608..14741]dss_lut   1134 bytes
-    [14742..14799]unused padding (58 B)
+    [14742..14799]I2C diagnostics (56 B) + mode (V1 full video, V2 distance only, VC CSI video)
     [14800..14899]metadata  status line (100 B)
 
 Important: the transmitted payload is the *raw* sensor frame, NOT the calibrated
@@ -193,13 +193,18 @@ def parse_raw_payload(payload: bytes) -> dict:
     diag = None
     if struct.unpack_from("<I", payload, DIAG_OFFSET)[0] == DIAG_MAGIC:
         words = struct.unpack_from("<14I", payload, DIAG_OFFSET)
-        diag = {"version": words[1]}
+        marker = payload[DIAG_OFFSET + 56:META_OFFSET]
+        diag = {"version": words[1], "video": marker in (b"V1", b"V2", b"VC"),
+                "depth_only": marker == b"V2", "bus": "CSI-2" if marker == b"VC" else "I²C"}
         diag.update(zip(_DIAG_FIELDS, words[2:]))
 
     dist = struct.unpack_from(f"<{npix}H", payload, DIST_OFFSET)
-    amp = struct.unpack_from(f"<{npix}H", payload, AMP_OFFSET)
-    amb = struct.unpack_from(f"<{npix}H", payload, AMB_OFFSET)
-    dss = payload[DSS_OFFSET:DSS_OFFSET + npix // 2]
+    if diag and diag["depth_only"]:
+        amp = amb = dss = None
+    else:
+        amp = struct.unpack_from(f"<{npix}H", payload, AMP_OFFSET)
+        amb = struct.unpack_from(f"<{npix}H", payload, AMB_OFFSET)
+        dss = payload[DSS_OFFSET:DSS_OFFSET + npix // 2]
 
     return {
         "binning": binning,

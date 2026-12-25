@@ -142,7 +142,7 @@ def ide_generated_flags(proj: str) -> tuple[str, set[str]]:
             fail(proj, f"{proj}/Debug 与 makefile.targets 都没有可用的编译模板。"
                        "请先用 CubeIDE 生成构建文件，再运行本脚本。")
     # Debug/subdir.mk 可能来自上一次构建，不能固化上次的传感器型号。
-    template = re.sub(r" -DAPOLLO_SENSOR=\S+| \$\(APOLLO_SENSOR_FLAG\)", "", template)
+    template = re.sub(r" -DAPOLLO_(?:SENSOR|VIDEO|H264)=\S+| \$\(APOLLO_SENSOR_FLAG\)", "", template)
     if proj == "Appli":
         template += " $(APOLLO_SENSOR_FLAG)"
     return template, known
@@ -224,6 +224,9 @@ def render(proj: str, project_name: str) -> str:
     A("\t-$(RM) $(HOOK_MISSING) $(HOOK_MISSING:.o=.d) $(HOOK_MISSING:.o=.su) $(HOOK_MISSING:.o=.cyclo)")
     A(".PHONY: hook-clean")
     A("")
+    if proj == "Appli":
+        A("include ../../Components/spi_link/h264.mk")
+        A("")
     return "\n".join(lines)
 
 

@@ -151,9 +151,19 @@ static bool dump_write_line(const char *kind, const char *payload) {
     return usb_write_all(s_dump_line, (size_t)n);
 }
 
+static bool uses_binary_usb(const uint8_t *frame) {
+    if (frame[1] == APOLLO_Y8_TILE_FORMAT || frame[1] == APOLLO_Y8_FORMAT) return true;
+    /* Compact diagnostics only populate the prefix of a reused slot. */
+    if (apollo_link_frame_is_diag(frame)) return false;
+    const uint8_t *payload = frame + APOLLO_DPT_HEADER_BYTES;
+    return !memcmp(payload + 14742, "DIAG", 4) && payload[14798] == 'V' &&
+           (payload[14799] == 'C' || payload[14799] == '2');
+}
+
 /* A single driver write per record. Escape LF and ESC so normal log
  * lines can be interspersed. The original DPT CRC covers all records. */
-static bool write_tile(const uint8_t *frame) {
+
+static bool write_binary(const uint8_t *frame) {
     unsigned char *line = (unsigned char *)s_dump_line;
     _Static_assert(sizeof(s_dump_line) >= 2 * TILE_CHUNK + 6, "tile record");
     for (size_t off = 0; off < APOLLO_DPT_FRAME_BYTES; off += TILE_CHUNK) {
@@ -175,7 +185,7 @@ static bool write_tile(const uint8_t *frame) {
 }
 
 static bool write_dump(const uint8_t *frame) {
-    if (frame[1] == APOLLO_Y8_TILE_FORMAT) return write_tile(frame);
+    if (uses_binary_usb(frame)) return write_binary(frame);
     bool compact = apollo_link_frame_is_diag(frame);
     unsigned total = compact ? APOLLO_DIAG_BYTES : APOLLO_DPT_FRAME_BYTES;
     ESP_LOGI(TAG, "%s seq=%lu bytes=%u",
@@ -200,7 +210,7 @@ static void monitor_task(void *arg) {
     bool power_checked = false;
     bool power_ready = false;
     unsigned slots = 0;
-    uint32_t max_tile_ms = 0;
+    uint32_t max_binary_ms = 0;
     uint8_t *frame;
     for (;;) {
         TickType_t wait = usb_serial_jtag_is_connected()
@@ -215,8 +225,8 @@ static void monitor_task(void *arg) {
             if (gpio_get_level(APOLLO_GPIO_MOSI) != 0) s_pin_mosi_high++;
         }
         if (xQueueReceive(s_pending, &frame, 0) == pdTRUE) {
-            /* Only VD55G1 requests a second slot. Leave headroom for Mesh. */
-            if (connected && slots == 1 && frame[1] == APOLLO_Y8_TILE_FORMAT &&
+            /* Reserve a second slot for binary streams, leaving headroom for Mesh. */
+            if (connected && slots == 1 && uses_binary_usb(frame) &&
                 heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) >
                     APOLLO_DPT_FRAME_BYTES + 32768U) {
                 uint8_t *extra = heap_caps_malloc(APOLLO_DPT_FRAME_BYTES,
@@ -230,8 +240,8 @@ static void monitor_task(void *arg) {
                 uint32_t start = now_ms();
                 if (!write_dump(frame)) s_usb_errors++;
                 uint32_t elapsed = now_ms() - start;
-                if (frame[1] == APOLLO_Y8_TILE_FORMAT && elapsed > max_tile_ms)
-                    max_tile_ms = elapsed;
+                if (uses_binary_usb(frame) && elapsed > max_binary_ms)
+                    max_binary_ms = elapsed;
             }
             xQueueSend(s_free, &frame, 0);
         }
@@ -266,8 +276,8 @@ static void monitor_task(void *arg) {
                      (unsigned long)frames, fps_x10 / 10, fps_x10 % 10,
                      (unsigned long)s_bad_len, (unsigned long)s_bad_crc,
                      (unsigned long)s_last_seq, age_ms,
-                     (unsigned long)s_usb_drops, (unsigned long)s_usb_errors, slots, (unsigned long)max_tile_ms);
-            max_tile_ms = 0;
+                     (unsigned long)s_usb_drops, (unsigned long)s_usb_errors, slots, (unsigned long)max_binary_ms);
+            max_binary_ms = 0;
             ESP_LOGI(TAG, "PIN samples=%lu cs_low=%lu sck_high=%lu mosi_high=%lu cs=%d sck=%d mosi=%d",
                      (unsigned long)s_pin_samples, (unsigned long)s_pin_cs_low,
                      (unsigned long)s_pin_sck_high, (unsigned long)s_pin_mosi_high,

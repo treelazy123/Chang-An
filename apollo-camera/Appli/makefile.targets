@@ -156,3 +156,5 @@ clean: hook-clean
 hook-clean:
 	-$(RM) $(HOOK_MISSING) $(HOOK_MISSING:.o=.d) $(HOOK_MISSING:.o=.su) $(HOOK_MISSING:.o=.cyclo)
 .PHONY: hook-clean
+
+include ../../Components/spi_link/h264.mk

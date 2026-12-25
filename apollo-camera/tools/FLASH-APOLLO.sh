@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 # FLASH-APOLLO.sh — Apollo (STM32N6) FSBL + Appli 一键编译+签名烧录到外部 NOR (XSPI2)
 #
+# 在 apollo-camera 目录下按传感器和模式选一条执行。
+# 以下命令均完整编译、签名、烧录并校验 FSBL 和 Appli。
+#   ./tools/FLASH-APOLLO.sh VD55G1 --image   # 高清灰度图片，804×704
+#   ./tools/FLASH-APOLLO.sh VD55G1 --video   # 灰度视频，130×114
+#   ./tools/FLASH-APOLLO.sh VD55G1 --video --h264  # VENC 400×352，需新版 WATCH
+#   ./tools/FLASH-APOLLO.sh VL53L9 --image   # L9 深度图片
+#   ./tools/FLASH-APOLLO.sh VL53L9 --video   # L9 伪彩深度视频
+# 省略模式时默认使用 --image。四种模式共用支持格式 3、4、5 的 C6 固件。
+#
 # 默认流程: CubeIDE headless 编译 FSBL+Appli → objcopy → 签名 → 写 NOR。
 # 两条签名流水线 (均从 ELF 出发, 对应 ST 官方 postbuild.sh):
 #   FSBL : elf --objcopy--> bin --SigningTool(-t fsbl -of 0x80000000)--> 签名bin --写--> NOR 0x70000000
@@ -10,10 +19,13 @@
 # 签名工具链复用本目录的 .env (CUBE_BIN/OBJCOPY/LOADER/MAP_BASE/PORT, 模板见 .env.example)
 # 优先级: 命令行参数 > 环境变量 > tools/.env > 系统默认目录自动探测。不依赖仓库外目录。
 #
-# 用法:  ./tools/FLASH-APOLLO.sh <VL5359|VD55G1> [选项]
-#   VL5359 对应 VL53L9 (L9)，VD55G1 输出 804×704 灰度图
+# 用法:  ./tools/FLASH-APOLLO.sh <VL53L9|VL5359|VD55G1> [--image|--video] [选项]
+#   VL5359 是 VL53L9 (L9) 的兼容写法。
 #   --cubeide <path>      CubeIDE headless 启动器 (headless-build.sh, 默认自动探测)
 #   --no-build            跳过编译, 直接用已有 .elf 签名烧录
+#   --image               默认图片模式，L9 深度图或 VD55G1 804×704 分片
+#   --video               L9 伪彩深度视频或 VD55G1 130×114 灰度视频
+#   --h264                仅 VD55G1 --video，启用 H.264 硬件编码
 #   --build-only          只编译出 .elf, 不签名不烧录
 #   --fsbl-elf <path>     FSBL .elf (默认 FSBL/Debug/Apollo_base_FSBL.elf)
 #   --appli-elf <path>    Appli .elf (默认 Appli/Debug/Apollo_base_Appli.elf)
@@ -41,6 +53,8 @@ HEADLESS=""            # CubeIDE headless build 启动器 (自动探测优先)
 BUILD=1                # 默认先编译 FSBL+Appli
 BUILD_ONLY=0
 BUILD_WS="$CAMERA_ROOT/.build-ws"   # headless build 的临时 workspace (不入库)
+MODE=""
+H264=0
 SIGN_ONLY=0
 ERASE=1
 DO_FSBL=1
@@ -58,7 +72,7 @@ case "${1:-}" in
   VL5359|VL53L9) SENSOR=VL53L9 ;;
   VD55G1) SENSOR=VD55G1 ;;
   -h|--help) awk 'NR==1{next} /^set -euo pipefail/{exit} {print}' "$0"; exit 0 ;;
-  *) err "请选择传感器：VL5359 或 VD55G1。用法：$0 <VL5359|VD55G1> [选项]" ;;
+  *) err "请选择传感器：VL5359 或 VD55G1。用法：$0 <VL53L9|VL5359|VD55G1> [--image|--video] [选项]" ;;
 esac
 shift
 
@@ -66,6 +80,10 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --cubeide)    HEADLESS="$2"; shift 2 ;;
     --no-build)   BUILD=0; shift ;;
+    --h264) H264=1; shift ;;
+    --image|--video)
+      [ -z "$MODE" ] || [ "$MODE" = "$1" ] || err "--image 与 --video 不能同时使用"
+      MODE="$1"; shift ;;
     --build-only) BUILD_ONLY=1; shift ;;
     --fsbl-elf)   FSBL_ELF="$2"; shift 2 ;;
     --appli-elf)  APPLI_ELF="$2"; shift 2 ;;
@@ -79,6 +97,13 @@ while [ $# -gt 0 ]; do
     *) err "未知参数: $1 (用 --help 查看用法)" ;;
   esac
 done
+if [ -z "$MODE" ]; then MODE=--image; fi
+if [ "$H264" = 1 ] && { [ "$MODE" != --video ] || [ "$SENSOR" != VD55G1 ]; }; then
+  err "--h264 仅可与 VD55G1 --video 一起使用"
+fi
+if [ "$MODE" = --video ] && [ "$DO_APPLI" != 1 ]; then
+  err "--video 需要 Appli"
+fi
 [ "$BUILD" = 1 ] || [ "$BUILD_ONLY" = 0 ] || err "--no-build 与 --build-only 不能同时使用"
 [ "$DO_FSBL" = "1" ] || [ "$DO_APPLI" = "1" ] || err "FSBL / Appli 至少处理一个 (不要同时 --skip-fsbl --skip-appli)"
 
@@ -175,8 +200,20 @@ build_firmware() {
   if [ "$DO_APPLI" = 1 ]; then
     local -x APOLLO_SENSOR_FLAG="-DAPOLLO_SENSOR=APOLLO_SENSOR_$SENSOR"
     args+=(-D "${APOLLO_SENSOR_FLAG#-D}")
-    info "Appli 传感器 $SENSOR"
-    if [ "$SENSOR" = VD55G1 ]; then
+    info "Appli 传感器 $SENSOR 模式 $MODE"
+    if [ "$MODE" = --video ]; then
+      APOLLO_SENSOR_FLAG+=" -DAPOLLO_VIDEO=1"
+      args+=(-D APOLLO_VIDEO=1)
+      if [ "$H264" = 1 ]; then
+        APOLLO_SENSOR_FLAG+=" -DAPOLLO_H264=1"
+        args+=(-D APOLLO_H264=1)
+        info "VD55G1 → STM32N6 VENC H.264 400×352"
+      elif [ "$SENSOR" = VD55G1 ]; then
+        info "VD55G1 RAW8 → 130×114 单包视频预览"
+      else
+        info "VL53L9 → 连续深度帧，主机伪彩录像"
+      fi
+    elif [ "$SENSOR" = VD55G1 ]; then
       info "VD55G1 RAW8 → 804×704 分片传输"
     fi
   fi
@@ -318,6 +355,12 @@ fi
 if [ "$DO_APPLI" = 1 ]; then
   LC_ALL=C grep -aFq "ApolloSensor=$SENSOR" "$APPLI_ELF" ||
     err "Appli ELF 型号不匹配或缺少型号标记，请重新编译 $SENSOR"
+  elf_mode=--image
+  if LC_ALL=C grep -aEq "ApolloVideo=(Y8|L9|H264)" "$APPLI_ELF"; then elf_mode=--video; fi
+  elf_h264=0
+  if LC_ALL=C grep -aFq "ApolloVideo=H264" "$APPLI_ELF"; then elf_h264=1; fi
+  [ "$H264" = "$elf_h264" ] || err "Appli ELF 与 --h264 选项不匹配，请重新编译"
+  [ "$MODE" = "$elf_mode" ] || err "Appli ELF 模式为 $elf_mode，当前选择 $MODE，请重新编译"
 fi
 if [ "$BUILD_ONLY" = 1 ]; then
   info "编译完成，未签名未烧录"

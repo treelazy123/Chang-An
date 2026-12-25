@@ -54,10 +54,19 @@
 #define TOF_CSI_FRAME_SIZE     (TOF_CSI_FRAME_W * (TOF_CSI_FRAME_H + TOF_CSI_STATUS_LINES))
 /*!< 收帧缓冲按 32 的倍数向上取整，避免 cache invalidate 波及相邻变量 */
 #define TOF_CSI_BUFFER_SIZE    (14912U)
-/*!< 纯软件兜底：MIPI 物理极性无法由软件翻转时，走 L9 控制接口(I2C)读回帧缓冲。
-      置 0 恢复 CSI/DCMIPP 通路；置 1 使用 OUTPUT_IF=I3C + vl53l9_get_frame()。 */
+/* 图片使用 I2C，视频可先试 CSI。OUTPUT_I3C 对应本板上的 I2C 控制接口。 */
 #define TOF_USE_I2C_READBACK   (1)
+#ifndef APOLLO_VIDEO
+#define APOLLO_VIDEO 0
+#endif
+#if APOLLO_VIDEO
+__asm__(".ident \"ApolloVideo=L9\"");
+#endif
 
+#ifndef APOLLO_L9_TRY_CSI
+#define APOLLO_L9_TRY_CSI 1
+#endif
+#define TOF_FAST_VIDEO (TOF_USE_I2C_READBACK && APOLLO_VIDEO)
 #define TOF_DEPTH_PIXELS       (54U * 42U)        /*!< binning=2 时的深度图像素数 */
 #define TOF_I2C_DATA_SIZE      (TOF_DEPTH_PIXELS * 3U * 2U + TOF_DEPTH_PIXELS / 2U)
 #define TOF_I2C_RAW_SIZE       (TOF_I2C_DATA_SIZE + sizeof(vl53l9_metadata_t))
@@ -68,7 +77,7 @@
 #define TOF_I2C_DIAG_VERSION   (1U)
 #define TOF_I2C_FRAME_READY_TIMEOUT_MS (1000U)
 #define TOF_MANUAL_FRAME_WAIT_MS (60U)
-#define TOF_MANUAL_TRIGGER_TRIES (2U)
+#define TOF_MANUAL_TRIGGER_TRIES (TOF_FAST_VIDEO ? 1U : 2U)
 #define TOF_STATUS_PERIOD_MS   (1000U)
 #define TOF_DPHY_LOCK_WAIT_MS  (10U)
 #define TOF_RETRY_DELAY_MS     (20U)
@@ -100,6 +109,8 @@ _Static_assert(sizeof(vl53l9_metadata_t) == 100U, "metadata layout changed");
 _Static_assert((TOF_I2C_DIAG_SIZE >= 56U) && (TOF_I2C_DIAG_SIZE <= 64U),
                "I2C diag padding layout changed");
 __attribute__((aligned(32))) static uint8_t s_i2c_raw[TOF_I2C_RAW_BUFFER_SIZE];
+static bool s_use_csi;
+static bool s_restore_i2c;
 static uint32_t s_i2c_trig_ms;
 static uint32_t s_i2c_wait_ms;
 static uint32_t s_i2c_get_ms;
@@ -751,7 +762,7 @@ static int tof_manual_begin_frame(void)
     s_capture_armed = true;
     s_rx_stalled = false;
 
-    if (!s_hw_ready) {
+    if (!s_hw_ready || !s_received_count) {
         HAL_Delay(TOF_DPHY_LOCK_WAIT_MS);
     }
 
@@ -882,6 +893,44 @@ static bool tof_csi_frame_has_error(void)
            ((CSI->SR0 & packet_errors) != 0U);
 }
 
+static int tof_capture_csi(void)
+{
+    if (!s_cycle_ready) {
+        uint32_t begin_start = HAL_GetTick();
+        int ret = tof_manual_begin_frame();
+        s_diag_begin_ms = HAL_GetTick() - begin_start;
+        if (ret) {
+            ++s_rearm_fail;
+            return ret;
+        }
+    }
+    if (!tof_manual_trigger_and_wait()) {
+        ++s_timeout_count;
+        s_rx_stalled = true;
+        (void)tof_manual_park();
+        return -30;
+    }
+    s_capture_armed = false;
+    s_cycle_ready = false;
+    s_rx_stalled = false;
+    platform_acknowledge_event(PLATFORM_CAM_PIPE_FRAME_EVT);
+    platform_acknowledge_event(PLATFORM_GPIO_IT_EVT);
+
+    /* Snapshot DMA has stopped. Reject incomplete frames before copying. */
+    if (tof_csi_frame_has_error()) {
+        s_last_error = -20;
+        return -20;
+    }
+    uint32_t bytes = VL53L9_BOARD_DCMIPP_HANDLE->Instance->P0DCCNTR & DCMIPP_P0DCCNTR_CNT;
+    if (bytes != TOF_CSI_FRAME_SIZE) {
+        s_last_error = -21;
+        return -21;
+    }
+    SCB_InvalidateDCache_by_Addr((uint32_t *)s_csi_buffer, sizeof(s_csi_buffer));
+    memcpy(s_frame_buffer, (const void *)s_csi_buffer, TOF_CSI_FRAME_SIZE);
+    return 0;
+}
+
 #if TOF_USE_I2C_READBACK
 static int tof_i2c_ensure_streaming(void)
 {
@@ -933,7 +982,37 @@ static int tof_i2c_ensure_streaming(void)
     return 0;
 }
 
-static void tof_i2c_fill_diag_padding(void)
+static int tof_restore_i2c(void)
+{
+    vl53l9_hw_config_t config;
+    int ret = tof_manual_park();
+    if (ret) return ret;
+    uint32_t start = HAL_GetTick();
+    uint8_t state;
+    do {
+        ret = tof_fsm_read_recover(&state);
+        if (!ret && state == TOF_FSM_STANDBY) break;
+        if (HAL_GetTick() - start >= 200U) return -18;
+        HAL_Delay(2U);
+    } while (true);
+    ret = vl53l9_get_hw_config(&device[0], &config);
+    if (ret) return ret;
+    config.output_interface = VL53L9_OUTPUT_I3C;
+    ret = vl53l9_set_hw_config(&device[0], config);
+    if (!ret) ret = vl53l9_set_sync_mode(&device[0], VL53L9_SYNC_MANUAL);
+    if (!ret) s_restore_i2c = false;
+    return ret;
+}
+
+static void tof_abandon_csi(void)
+{
+    s_use_csi = false;
+    s_restore_i2c = true;
+    s_cycle_ready = false;
+    s_i2c_last_capture_tick = 0U;
+}
+
+static void tof_fill_diag_padding(void)
 {
     uint8_t *p = &s_frame_buffer[TOF_I2C_DIAG_OFFSET];
 
@@ -952,6 +1031,13 @@ static void tof_i2c_fill_diag_padding(void)
     diag_put_u32(p + 44U, HAL_RCC_GetPCLK1Freq());
     diag_put_u32(p + 48U, (uint32_t)VL53L9_BOARD_BUS_HANDLE->Instance->TIMINGR);
     diag_put_u32(p + 52U, (uint32_t)s_last_error);
+#if APOLLO_VIDEO
+    /* Last two bytes of the 58-byte DIAG gap, covered by DPT CRC32.
+     * Images and legacy firmware leave these bytes zero. */
+    _Static_assert(TOF_I2C_DIAG_SIZE == 58U, "L9 mode marker offset changed");
+    p[56] = 'V';
+    p[57] = s_use_csi ? 'C' : '2';
+#endif
 }
 
 static bool tof_i2c_capture_frame(void)
@@ -994,7 +1080,22 @@ static bool tof_i2c_capture_frame(void)
     s_i2c_wait_ms = HAL_GetTick() - wait_start;
 
     phase_start = HAL_GetTick();
+#if TOF_FAST_VIDEO
+    /* Manual trigger holds the frame until ACK. WATCH only consumes distance.
+     * Keep the full metadata and never publish a partial read or failed ACK. */
+    _Static_assert(VL53L9_STATUS_SIZE == sizeof(vl53l9_metadata_t), "status size");
+    const uint16_t depth_bytes = TOF_DEPTH_PIXELS * 2U;
+    ret = vl53l9_read(&device[0], VL53L9_REGADDR_FB_DEPTH, s_i2c_raw, depth_bytes);
+    if (!ret) {
+        ret = vl53l9_read(&device[0], VL53L9_REGBASE_SENSOR_STATUS,
+                          s_i2c_raw + TOF_I2C_DATA_SIZE, VL53L9_STATUS_SIZE);
+    }
+    int ack = vl53l9_get_frame(&device[0], s_i2c_raw, 0U);
+    if (!ret) ret = ack;
+    memset(s_i2c_raw + depth_bytes, 0, TOF_I2C_DATA_SIZE - depth_bytes);
+#else
     ret = vl53l9_get_frame(&device[0], s_i2c_raw, raw_size);
+#endif
     s_i2c_get_ms = HAL_GetTick() - phase_start;
     if (ret != 0) {
         s_last_error = ret;
@@ -1086,7 +1187,9 @@ int tof_init(void)
     ret = vl53l9_get_hw_config(p_dev, &hw_config);
     if (ret) { s_last_error = ret; return -4; }
 #if TOF_USE_I2C_READBACK
-    hw_config.output_interface            = VL53L9_OUTPUT_I3C;
+    s_use_csi = TOF_FAST_VIDEO && APOLLO_L9_TRY_CSI;
+    s_restore_i2c = false;
+    hw_config.output_interface = s_use_csi ? VL53L9_OUTPUT_CSI2 : VL53L9_OUTPUT_I3C;
 #else
     hw_config.output_interface            = VL53L9_OUTPUT_CSI2;
 #endif
@@ -1099,6 +1202,13 @@ int tof_init(void)
     hw_config.csi_frame_height            = TOF_CSI_FRAME_H;
     hw_config.csi_frame_width             = TOF_CSI_FRAME_W;
     ret = vl53l9_set_hw_config(p_dev, hw_config);
+#if TOF_USE_I2C_READBACK
+    if (ret && s_use_csi) {
+        s_use_csi = false;
+        hw_config.output_interface = VL53L9_OUTPUT_I3C;
+        ret = vl53l9_set_hw_config(p_dev, hw_config);
+    }
+#endif
     if (ret) { s_last_error = ret; return -5; }
 
     /* 手动同步：每帧显式触发，避免传感器自由出流时 CSI 接收窗口错位。 */
@@ -1111,7 +1221,8 @@ int tof_init(void)
 
     /* 首次起流：CSI 模式重配 CSI/D-PHY；I2C 回读模式直接启动传感器。 */
 #if TOF_USE_I2C_READBACK
-    ret = tof_i2c_ensure_streaming();
+    /* Arm CSI in the task, where failure can fall back without failing boot. */
+    ret = s_use_csi ? 0 : tof_i2c_ensure_streaming();
 #else
     ret = tof_manual_begin_frame();
 #endif
@@ -1129,9 +1240,7 @@ int tof_task(void)
     frame_meta_t meta;
     uint32_t task_start = HAL_GetTick();
     uint32_t capture_ms;
-    uint32_t bytes;
     uint32_t phase_start;
-    bool frame_error;
     int ret;
     int spi_ret = 0;
 
@@ -1147,26 +1256,55 @@ int tof_task(void)
     }
 
 #if TOF_USE_I2C_READBACK
-    if (!s_cycle_ready) {
-        uint32_t begin_start = HAL_GetTick();
-        ret = tof_i2c_ensure_streaming();
-        s_diag_begin_ms = HAL_GetTick() - begin_start;
-        if (ret != 0) {
-            ++s_rearm_fail;
+    if (!s_use_csi) {
+        if (s_restore_i2c) {
+            ret = tof_restore_i2c();
+            if (ret) {
+                s_last_error = ret;
+                tof_status_send_periodic();
+                osDelay(TOF_RETRY_DELAY_MS);
+                return ret;
+            }
+        }
+        if (!s_cycle_ready) {
+            uint32_t begin_start = HAL_GetTick();
+            ret = tof_i2c_ensure_streaming();
+            s_diag_begin_ms = HAL_GetTick() - begin_start;
+            if (ret != 0) {
+                ++s_rearm_fail;
+                tof_status_send_periodic();
+                osDelay(TOF_RETRY_DELAY_MS);
+                return ret;
+            }
+        }
+
+        if (!tof_i2c_capture_frame()) {
+            ++s_timeout_count;
+            s_cycle_ready = false;
+            s_diag_task_ms = HAL_GetTick() - task_start;
             tof_status_send_periodic();
             osDelay(TOF_RETRY_DELAY_MS);
-            return ret;
+            return 0;
         }
+        capture_ms = HAL_GetTick();
+        s_capture_armed = false;
+        s_rx_stalled = false;
+    } else
+#endif
+    {
+        ret = tof_capture_csi();
+        if (ret) {
+#if TOF_USE_I2C_READBACK
+            tof_abandon_csi();
+#endif
+            s_diag_task_ms = HAL_GetTick() - task_start;
+            tof_status_send_periodic();
+            osDelay(TOF_RETRY_DELAY_MS);
+            return ret == -30 ? 0 : ret;
+        }
+        capture_ms = HAL_GetTick();
     }
-
-    if (!tof_i2c_capture_frame()) {
-        ++s_timeout_count;
-        s_cycle_ready = false;
-        s_diag_task_ms = HAL_GetTick() - task_start;
-        tof_status_send_periodic();
-        osDelay(TOF_RETRY_DELAY_MS);
-        return 0;
-    }
+#if TOF_USE_I2C_READBACK
     s_diag_task_ms = HAL_GetTick() - task_start;
     {
         uint32_t capture_tick = HAL_GetTick();
@@ -1179,63 +1317,6 @@ int tof_task(void)
         s_i2c_cur_post_ms = 0U;
     }
 
-    capture_ms = HAL_GetTick();
-    s_capture_armed = false;
-    s_rx_stalled = false;
-    frame_error = false;
-    bytes = TOF_CSI_FRAME_SIZE;
-#else
-    if (!s_cycle_ready) {
-        uint32_t begin_start = HAL_GetTick();
-        ret = tof_manual_begin_frame();
-        s_diag_begin_ms = HAL_GetTick() - begin_start;
-        if (ret != 0) {
-            ++s_rearm_fail;
-            tof_status_send_periodic();
-            osDelay(TOF_RETRY_DELAY_MS);
-            return ret;
-        }
-    }
-
-    if (!tof_manual_trigger_and_wait()) {
-        ++s_timeout_count;
-        s_rx_stalled = true;
-        (void)tof_manual_park();
-        s_diag_task_ms = HAL_GetTick() - task_start;
-        tof_status_send_periodic();
-        osDelay(TOF_RETRY_DELAY_MS);
-        return 0;
-    }
-    s_diag_task_ms = HAL_GetTick() - task_start;
-
-    capture_ms = HAL_GetTick();
-    s_capture_armed = false;
-    s_cycle_ready = false;
-    s_rx_stalled = false;
-    platform_acknowledge_event(PLATFORM_CAM_PIPE_FRAME_EVT);
-    platform_acknowledge_event(PLATFORM_GPIO_IT_EVT);
-
-    /* Snapshot 已停流：invalidate/拷贝不会与 DMA 竞争 */
-    SCB_InvalidateDCache_by_Addr((uint32_t *)s_csi_buffer, sizeof(s_csi_buffer));
-    frame_error = tof_csi_frame_has_error();
-    bytes = VL53L9_BOARD_DCMIPP_HANDLE->Instance->P0DCCNTR & DCMIPP_P0DCCNTR_CNT;
-    memcpy(s_frame_buffer, (const void *)s_csi_buffer, TOF_CSI_FRAME_SIZE);
-
-    if (frame_error) {
-        s_last_error = -20;
-        tof_status_send_periodic();
-        osDelay(TOF_RETRY_DELAY_MS);
-        return -20;
-    }
-    if (bytes != TOF_CSI_FRAME_SIZE) {
-        s_last_error = -21;
-        tof_status_send_periodic();
-        osDelay(TOF_RETRY_DELAY_MS);
-        return -21;
-    }
-#endif
-
-#if TOF_USE_I2C_READBACK
     phase_start = HAL_GetTick();
 #endif
     ret = vl53l9_utils_parse_frame(s_frame_buffer, TOF_CSI_FRAME_SIZE, &frame);
@@ -1245,6 +1326,9 @@ int tof_task(void)
     if (ret || frame.p_metadata->binning != 2U ||
         frame.p_metadata->error_code != 0U ||
         (frame.p_metadata->error_status & VL53L9_REGFIELD_FW_ERROR) != 0U) {
+#if TOF_USE_I2C_READBACK
+        if (s_use_csi) tof_abandon_csi();
+#endif
         s_last_error = ret ? ret : -100;
         tof_status_send_periodic();
         osDelay(TOF_RETRY_DELAY_MS);
@@ -1268,7 +1352,7 @@ int tof_task(void)
         meta.format = DPT_FORMAT;
         meta.flags = 0U;
 #if TOF_USE_I2C_READBACK
-        tof_i2c_fill_diag_padding();
+        tof_fill_diag_padding();
         phase_start = HAL_GetTick();
 #endif
         spi_ret = frame_stream_send(&s_spi_stream, s_frame_buffer,
@@ -1281,6 +1365,7 @@ int tof_task(void)
         }
     }
 
+#if !TOF_FAST_VIDEO
 #if TOF_USE_I2C_READBACK
     phase_start = HAL_GetTick();
 #endif
@@ -1294,12 +1379,14 @@ int tof_task(void)
         return -2;
     }
 
-    s_frame_count++;
-
+#endif
+    ++s_frame_count;
+#if !TOF_FAST_VIDEO
     if ((s_frame_count % TOF_DUMP_EVERY_N) == 0U) {
         memcpy(s_snapshot, postprocess_get_depth(), sizeof(s_snapshot));
         dump_send(s_frame_count);
     }
+#endif
 
 #if TOF_USE_I2C_READBACK
     s_i2c_prev_spi_ms = s_i2c_cur_spi_ms;
@@ -1307,6 +1394,13 @@ int tof_task(void)
     s_i2c_prev_cycle_ms = HAL_GetTick() - task_start;
 #endif
     tof_status_send_periodic();
+#if TOF_FAST_VIDEO
+    /* Leave room for the USB console during fast CSI acquisition. */
+    if (s_use_csi) {
+        uint32_t elapsed = HAL_GetTick() - task_start;
+        if (elapsed < 50U) osDelay(((50U - elapsed) * osKernelGetTickFreq() + 999U) / 1000U);
+    }
+#endif
     if (spi_ret != 0) { s_last_error = spi_ret; return -4; }
     return 1;
 }
@@ -1326,7 +1420,7 @@ uint32_t tof_get_received_count(void){ return s_received_count; }
 uint32_t tof_get_sensor_skipped(void){ return s_sensor_skipped; }
 uint32_t tof_get_spi_failed(void)    { return s_spi_failed; }
 
-const float *tof_get_depth(void)     { return (const float *)postprocess_get_depth(); }
+const float *tof_get_depth(void)     { return TOF_FAST_VIDEO ? NULL : (const float *)postprocess_get_depth(); }
 uint16_t     tof_get_resolution(void){ return postprocess_get_resolution(); }
 
 #endif /* FEATURE_VL53L9 */

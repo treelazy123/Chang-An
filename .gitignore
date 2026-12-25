@@ -10,3 +10,5 @@
 **/.env.local
 .vscode
 apollo-camera/tools/figures
+apollo-camera/tools/images/
+apollo-camera/tools/videos/

@@ -10,6 +10,20 @@
 #include "vd55g1_stm32.h"
 #include <string.h>
 
+#ifndef APOLLO_VIDEO
+#define APOLLO_VIDEO 0
+#endif
+#if APOLLO_VIDEO
+#if APOLLO_H264
+#include "apollo_h264.h"
+__asm__(".ident \"ApolloVideo=H264\"");
+#else
+#include "y8_preview.h"
+__asm__(".ident \"ApolloVideo=Y8\"");
+#endif
+#define PREVIEW_PERIOD_MS 50U
+#endif
+
 #define WIDTH 804U
 #define HEIGHT 704U
 #define STRIDE 832U
@@ -68,6 +82,50 @@ static void report_error(uint8_t stage, int32_t code)
     osDelay(osKernelGetTickFreq());
 }
 
+#if APOLLO_VIDEO
+#if APOLLO_H264
+/* Keep format 4 for existing C6 bridges. A trailer identifies each piece of
+ * the Annex B access unit, including SPS/PPS on every IDR. */
+static int send_avc(const uint8_t *data, unsigned length, uint32_t *last_send)
+{
+    const unsigned chunk = DPT_PAYLOAD_SIZE - 8U;
+    const unsigned count = (length + chunk - 1U) / chunk;
+    frame_meta_t preview = meta;
+    preview.format = Y8_FORMAT;
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned n = length < chunk ? length : chunk;
+        memcpy(payload, data, n);
+        memset(payload + n, 0, chunk - n);
+        payload[chunk] = (uint8_t)n;
+        payload[chunk + 1] = (uint8_t)(n >> 8);
+        payload[chunk + 2] = i;
+        payload[chunk + 3] = count;
+        memcpy(payload + chunk + 4, "AVC1", 4);
+        if (i) {
+            const uint32_t period = (CAMERA_TILE_PERIOD_MS * osKernelGetTickFreq() + 999U) / 1000U;
+            uint32_t elapsed = osKernelGetTickCount() - *last_send;
+            if (elapsed < period) osDelay(period - elapsed);
+        }
+        *last_send = osKernelGetTickCount();
+        int rc = frame_stream_send(&stream, payload, sizeof(payload), &preview);
+        if (rc) return rc;
+        data += n;
+        length -= n;
+    }
+    return 0;
+}
+#else
+static int send_image(void)
+{
+    /* One independently decodable image per existing format-4 packet.
+     * Keep meta.format at 5 for stage error reports. */
+    frame_meta_t preview = meta;
+    preview.format = Y8_FORMAT;
+    /* Payload is independent of the DMA buffer while SPI is active. */
+    return frame_stream_send(&stream, payload, sizeof(payload), &preview);
+}
+#endif
+#else
 static int send_image(void)
 {
     for (unsigned i = 0; i < TILE_COUNT; ++i) {
@@ -100,6 +158,8 @@ static int send_image(void)
     return 0;
 }
 
+#endif
+
 void camera_task(void *argument)
 {
     (void)argument;
@@ -108,6 +168,10 @@ void camera_task(void *argument)
         Error_Handler();
     }
     while (camera_board_init()) report_error(1, -1);
+#if APOLLO_H264
+    int venc_rc = apollo_h264_init();
+    while (venc_rc) report_error(9, venc_rc);
+#endif
     for (;;) {
         if (HAL_GPIO_ReadPin(board_csi_mux_port(cam0), board_csi_mux_pin(cam0)) !=
             board_csi_mux_level(cam0)) {
@@ -129,10 +193,22 @@ void camera_task(void *argument)
         vd55g1_stm32_set_resume_enabled(1);
         vd55g1_stm32_set_stop_poll_ms(2);
         int started = 0;
+#if APOLLO_VIDEO
+        uint32_t last_send = 0;
+        int have_sent = 0;
+#if APOLLO_H264
+        apollo_h264_request_idr();
+#endif
+#endif
         for (;;) {
-            SCB_CleanInvalidateDCache_by_Addr((uint32_t *)image, sizeof(image));
-            rc = vd55g1_stm32_pipe_start(&image[0][0], STRIDE, WIDTH, HEIGHT);
-            if (rc) { report_error(3, rc); break; }
+#if APOLLO_VIDEO
+            if (!started)
+#endif
+            {
+                SCB_CleanInvalidateDCache_by_Addr((uint32_t *)image, sizeof(image));
+                rc = vd55g1_stm32_pipe_start(&image[0][0], STRIDE, WIDTH, HEIGHT);
+                if (rc) { report_error(3, rc); break; }
+            }
             if (!started) {
                 rc = vd55g1_stm32_start();
                 if (rc) { report_error(4, rc); break; }
@@ -154,8 +230,36 @@ void camera_task(void *argument)
             meta.timestamp_ms = HAL_GetTick();
             ++meta.sequence;
             SCB_InvalidateDCache_by_Addr((uint32_t *)image, sizeof(image));
+#if APOLLO_VIDEO
+#if APOLLO_H264
+            const uint8_t *access_unit;
+            int bytes = apollo_h264_encode(image, &access_unit);
+            if (bytes <= 0) {
+                report_error(10, bytes);
+                break;
+            }
+#else
+            y8_preview(payload, image);
+#endif
+            const uint32_t period = (PREVIEW_PERIOD_MS * osKernelGetTickFreq() + 999U) / 1000U;
+            const uint32_t elapsed = osKernelGetTickCount() - last_send;
+            if (have_sent && elapsed < period) osDelay(period - elapsed);
+            /* Arm the next snapshot while sending the completed preview.
+             * The CPU only read image since the previous invalidation. */
+            int arm_rc = vd55g1_stm32_pipe_start(&image[0][0], STRIDE, WIDTH, HEIGHT);
+            last_send = osKernelGetTickCount();
+            have_sent = 1;
+#endif
+#if APOLLO_H264
+            rc = send_avc(access_unit, (unsigned)bytes, &last_send);
+            if (rc) apollo_h264_request_idr();
+#else
             rc = send_image();
+#endif
             if (rc) report_error(6, rc);
+#if APOLLO_VIDEO
+            if (arm_rc) { report_error(3, arm_rc); break; }
+#endif
         }
         (void)vd55g1_stm32_pipe_stop();
         (void)vd55g1_stm32_stop();

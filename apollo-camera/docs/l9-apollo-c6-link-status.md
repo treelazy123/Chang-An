@@ -68,7 +68,7 @@
 ### 2.3 主机与诊断工具
 
 - `host/src/changan_ugv/nodes/image_sink.py` + `depth_render.py`：按 `(node_id, image_id)` 重组；`.dpt` 写盘后校验 CRC、渲染 216×168 深度 PNG、原子更新 `latest.png`；非法 DPT 保留原文件；图片总容量上限 256 MiB，旧文件先删。
-- `tools/WATCH-APOLLO-LINK.sh`：直接监听 C6 USB-Serial/JTAG，解析状态/DPT，实时落盘 `apollo-camera/tools/figures/depth_*.png`（8 倍放大 432×336），启动时清空该目录；终端显示帧率、落盘速率与数字距离网格。`--selftest` 通过。
+- `tools/WATCH-APOLLO.sh`：直接监听 C6 USB-Serial/JTAG，解析状态/DPT，实时落盘 `apollo-camera/tools/images/vl53l9_*.png`（8 倍放大 432×336），图片模式每次运行首次使用时清理旧 PNG，视频模式清理同级 `videos/` 的旧 MP4，关窗或停止 WATCH 后保存本次录像；终端显示帧率、落盘速率与数字距离网格。`--selftest` 通过。
 - `tools/dpt_decode.py`：离线校验、解析 DIAG、导出 PNG/PGM/RAW。
 - `FLASH-APOLLO.sh`：`--sign-only` 编译签名；`--no-build` 烧录（BOOT1=1 烧录后 BOOT0=0/BOOT1=0 断电重上电）。
 
@@ -151,8 +151,8 @@ PB10/PB11 加上内部上拉后，I²C 逐档提速（L9 规格上限 400 kHz）
 
 1. Apollo 编译签名：`cd /home/kkcjy/workstation/Chang-An/apollo-camera && ./tools/FLASH-APOLLO.sh VL5359 --sign-only`。
 2. 烧录：BOOT1=1 → `./tools/FLASH-APOLLO.sh VL5359 --no-build` → BOOT0=0/BOOT1=0 → 断电重上电。
-3. 观察：`cd /home/kkcjy/workstation/Chang-An/changan-mesh-system && ./tools/WATCH-APOLLO-LINK.sh --no-ascii --no-clear`；首次出现状态帧前需等 patch 写入完成（慢速 I²C 可能数十秒），真实帧约 0.5 s/帧并写入 `apollo-camera/tools/figures`。WATCH 未运行时该目录不会更新，正常主机落盘看 `runtime/ugv-root/received/micro-001/latest.png`。
-4. 离线解码：`python3 changan-mesh-system/tools/dpt_decode.py <file.dpt>`，可加 `--png/--pgm/--raw`；WATCH 自测 `bash tools/WATCH-APOLLO-LINK.sh --selftest`。
+3. 观察：`cd /home/kkcjy/workstation/Chang-An/changan-mesh-system && ./tools/WATCH-APOLLO.sh --no-ascii --no-clear`；首次出现状态帧前需等 patch 写入完成（慢速 I²C 可能数十秒），真实帧约 0.5 s/帧并写入 `apollo-camera/tools/images`。WATCH 未运行时该目录不会更新，正常主机落盘看 `runtime/ugv-root/received/micro-001/latest.png`。
+4. 离线解码：`python3 changan-mesh-system/tools/dpt_decode.py <file.dpt>`，可加 `--png/--pgm/--raw`；WATCH 自测 `bash tools/WATCH-APOLLO.sh --selftest`。
 5. Host 全量测试：激活 ESP-IDF 6.1 后 `NO_PROXY=127.0.0.1,localhost uv run --locked python tools/run_tests.py`（255 tests OK）。
 
 ## 7. 约束与注意

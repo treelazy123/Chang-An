@@ -17,7 +17,7 @@
  */
 #define APOLLO_DPT_MAGIC          0x01U
 #define APOLLO_Y8_TILE_FORMAT     5U  /* VD55G1, 18 rows per transfer */
-#define APOLLO_Y8_FORMAT          4U  /* 140x105 grayscale + 200 reserved bytes */
+#define APOLLO_Y8_FORMAT          4U  /* Y8, legacy 140x105 or packed 130x114 with Y8P2 trailer */
 #define APOLLO_DPT_FORMAT         3U
 #define APOLLO_DPT_HEADER_BYTES   14U
 #define APOLLO_DPT_PAYLOAD_BYTES  14900U

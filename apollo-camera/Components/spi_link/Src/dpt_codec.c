@@ -54,7 +54,8 @@ static int dpt_encode(void *ctx, const uint8_t *payload, size_t payload_len,
     }
 
     wire[0] = 0x01U;
-    wire[1] = meta->format == Y8_TILE_FORMAT ? Y8_TILE_FORMAT : DPT_FORMAT;
+    wire[1] = (meta->format == Y8_TILE_FORMAT || meta->format == Y8_FORMAT)
+                  ? (uint8_t)meta->format : DPT_FORMAT;
     put_u32_le(&wire[2], meta->sequence);
     put_u32_le(&wire[6], meta->timestamp_ms);
     put_u32_le(&wire[10], (uint32_t)DPT_PAYLOAD_SIZE);

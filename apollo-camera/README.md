@@ -49,9 +49,12 @@ docs/            # SPI 帧流服务设计、VD55G1 移植研究、L9→Apollo→
 ## 编译
 脚本首个参数必须选 `VL5359`（L9，实际型号 `VL53L9`，也接受全称）或 `VD55G1`。漏填会显示用法并退出。
 
-`./tools/FLASH-APOLLO.sh VD55G1 --build-only` 可编译 VD55G1 固件。此配置使用 Pipe1 采集 804×704 Y8，按 18 行分片，经 SPI 和 C6 USB 发送给 WATCH-APOLLO-LINK.sh。
-两种构建共用 Debug 目录。`--no-build` 会核对 Appli ELF 中的型号，旧版无标记固件需重新编译。
-直接使用 CubeIDE 时，需给 Appli 定义 `APOLLO_SENSOR=APOLLO_SENSOR_VL53L9` 或 `APOLLO_SENSOR=APOLLO_SENSOR_VD55G1`。
+`./tools/FLASH-APOLLO.sh VD55G1 --image --build-only` 可编译 VD55G1 固件。此配置使用 Pipe1 采集 804×704 Y8，按 18 行分片，经 SPI 和 C6 USB 发送给 WATCH-APOLLO.sh。
+省略模式参数等同于 `--image`。两个传感器都支持 `--image` 和 `--video`，两种模式互斥。默认同时编译 Appli 和 FSBL。
+各模式共用 Debug 目录。`--no-build` 会核对 Appli ELF 中的型号和模式，旧版无标记固件需重新编译。
+运行 `../changan-mesh-system/tools/WATCH-APOLLO.sh` 自动识别四种模式，视频默认弹窗，图片加 `--preview` 打开窗口。图片和录像分别保存在 `tools/images/` 和 `tools/videos/`，WATCH 指定的模式必须与固件匹配，否则报警退出。收到首个匹配的完整帧后才清理对应目录的旧 PNG 或旧 MP4。关闭视频窗口或停止 WATCH 会同时退出并保存本次录像。录像需要 FFmpeg 和 libx264rgb。详见[自动识别与录像](../changan-mesh-system/docs/image-upload.md#自动识别与录像)。
+
+直接使用 CubeIDE 时，视频模式还需定义 `APOLLO_VIDEO=1`。给 Appli 定义 `APOLLO_SENSOR=APOLLO_SENSOR_VL53L9` 或 `APOLLO_SENSOR=APOLLO_SENSOR_VD55G1`。
 
 `tools/FLASH-APOLLO.sh` 会先调用 CubeIDE headless build 自动编译 FSBL 与 Appli（无需手动打开
 CubeIDE）。它分别导入 `Appli/`、`FSBL/` 两个子工程并 `cleanBuild Debug`，编译用 ST 官方
@@ -75,7 +78,11 @@ headless build 启动器按 `环境变量 CUBEIDE` → `stm32cubeidec` → 常�
 `tools/flash_appli_gui.py` 均已自包含。
 
 ```sh
-./tools/FLASH-APOLLO.sh VL5359                # 一键: 编译 → 签名 → 烧录 (先 Appli 后 FSBL, 写完校验)
+./tools/FLASH-APOLLO.sh VL53L9 --image       # L9 深度图
+./tools/FLASH-APOLLO.sh VL53L9 --video       # L9 伪彩深度视频
+./tools/FLASH-APOLLO.sh VD55G1 --image       # 全分辨率灰度图
+./tools/FLASH-APOLLO.sh VD55G1 --video       # 快速预览
+./tools/FLASH-APOLLO.sh VD55G1 --video --h264  # 400×352 VENC 硬编码试验，使用新版 WATCH
 ./tools/FLASH-APOLLO.sh VL5359 --build-only   # 只编译出 .elf, 不签名不烧录
 ./tools/FLASH-APOLLO.sh VL5359 --sign-only    # 编译 + 签名, 不碰硬件
 ./tools/FLASH-APOLLO.sh VL5359 --no-build     # 跳过编译, 直接用已有 .elf 签名烧录
