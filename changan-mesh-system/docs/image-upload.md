@@ -158,7 +158,7 @@ Apollo 当前试验配置以 `CAMERA_TILE_PERIOD_MS=30U` 控制相邻分片起�
 |---|---|---|
 | `apollo-camera/tools/FLASH-APOLLO.sh VD55G1 --image` | 格式 5，集齐 40 片 | 804×704 灰度 PNG |
 | `apollo-camera/tools/FLASH-APOLLO.sh VD55G1 --video` | 格式 4，单包灰度 | 130×114 灰度 MP4 |
-| `apollo-camera/tools/FLASH-APOLLO.sh VD55G1 --video --h264` | 格式 4，分片标记 `AVC2` | 640×560 灰度 MP4 |
+| `apollo-camera/tools/FLASH-APOLLO.sh VD55G1 --video --h264` | 格式 4，上下半幅 `AV4T` / `AV4B` | 804×704 灰度 MP4 |
 | `apollo-camera/tools/FLASH-APOLLO.sh VL53L9 --image` | 格式 3，未标记视频 | 432×336 伪彩深度 PNG |
 | `apollo-camera/tools/FLASH-APOLLO.sh VL53L9 --video` | 格式 3，DIAG 末尾标记 `VC`、`V2` 或旧版 `V1` | 432×336 伪彩深度 MP4 |
 
@@ -206,7 +206,7 @@ L9 视频优先尝试 CSI-2。采集失败或帧校验不通过时，本次运�
 
 实测时分别观察 WATCH 接收帧率、跳号、USB 丢帧、坏包、录像队列丢帧和 C6 的 bad_len、bad_crc、usb_err 增量。录像时间轴按灰度 30 Hz、深度 20 Hz 保存。窗口帧率按实际收到的完整帧计算，可能低于录像播放帧率。主机编码过慢时会丢弃队列溢出的帧。
 
-### VD55G1 H.264 硬编码试验
+### VD55G1 原生分辨率 H.264 视频
 
 在仓库根目录执行。先更新 WATCH。已经支持格式 4 的 C6 可以直接转发。
 
@@ -215,8 +215,28 @@ apollo-camera/tools/FLASH-APOLLO.sh VD55G1 --video --h264
 changan-mesh-system/tools/WATCH-APOLLO.sh --video
 ```
 
-Apollo 使用 STM32N657 VENC 硬件编码，原始 804×704 画面四边各裁 2 像素，按面积加权缩放至 640×560。编码器使用单参考缓冲，在快照缓冲内原地转换为 NV12，色度固定为中性值。QP 为 24，目标上限 20 帧/秒。每 10 帧发送一个带 SPS、PPS 的 IDR。复杂场景可能需要多包，实际帧率会降低。原始距离和静态图片不使用 H.264。
+Apollo 将同一次曝光的 804×704 灰度画面分成上下两幅 804×352 图像。STM32N657 VENC 依次将两幅图像编码为带 SPS、PPS 的独立 IDR，QP 为 24。保留全部有效像素，灰度映射到视频亮度范围。H.264 压缩有损。两幅共用编码缓冲区，发送完上半幅后才编码下半幅。
 
-SPI 仍使用格式 4。每包载荷的前 14892 字节存放 Annex B 数据，未用部分补零，末 8 字节按小端 `<HBB4s` 存放本片长度、从 0 起的片号、片数及 `AVC2`。同一帧的各片共享序号和时间戳，最多 4 片。包长和 CRC32 保持原样，压缩主要用于在相同包长内传输更多像素。C6 统计的包速率可能高于画面更新率。
+SPI 仍使用格式 4。载荷前 14892 字节存放 Annex B 数据，未用部分补零。末 8 字节按小端 `<HBB4s` 存放本片长度、从 0 起的片号、半幅片数及标记（上半幅 `AV4T`，下半幅 `AV4B`）。每半幅最多 7 片。整帧共享序号和时间戳，包长和 CRC32 不变。
 
-WATCH 自动识别，使用常驻 FFmpeg 解码。新接入或缺帧后等待带参数集的关键帧，点击「保存并关闭」时按原有时间轴完成 MP4。录像保留解码画面，不能恢复 H.264 压缩已损失的细节。启动失败时检查 VENC 初始化或编码错误。可重新烧录 `apollo-camera/tools/FLASH-APOLLO.sh VD55G1 --video` 恢复 130×114 单包模式。
+WATCH 用常驻 FFmpeg 解码，只拼接序号、时间戳一致的完整上下半幅。缺片时丢弃受影响的画面，下一张完整画面即可恢复。每张画面至少发送两包，默认包间隔 30 ms，画面复杂时包数增加，接收帧率下降。以窗口接收帧率为准。新版 WATCH 也能识别 `AVC2`（640×560）和 `AVC3`（736×640）。
+
+启动失败时检查 VENC 初始化或编码错误。可重新烧录 `apollo-camera/tools/FLASH-APOLLO.sh VD55G1 --video` 恢复 130×114 单包模式。
+
+#### 804×704 实机监测
+
+2026-12-25 15:41:26 至 15:51:26（北京时间），在仓库根目录运行以下命令，检查 C6 USB 接收、半幅重组和 FFmpeg 解码。此命令不打开窗口，也不写 MP4。
+
+```bash
+changan-mesh-system/tools/WATCH-APOLLO.sh --video --headless --seconds 600 --interval 1
+```
+
+| 指标 | 本次结果 |
+|---|---|
+| 完整画面 | 5976 帧，平均 9.96 帧/秒 |
+| 接收状态 | 593 次有效状态采样均为 804×704、接收中，未观察到持续断流 |
+| 序号缺失 | 8 帧，占 5984 个预期序号的 0.13% |
+| WATCH 坏包 | 首次有效采样为 2，结束为 6 |
+| C6 累计计数变化 | USB 丢帧增加 5，长度错误、CRC 错误和 USB 写失败均无新增 |
+
+C6 统计传输包，WATCH 按重组后的完整画面统计跳号。两者可能对应同一次缺失，不能相加。以上结果仅代表这次接收测试，未覆盖窗口渲染和 MP4 写盘。

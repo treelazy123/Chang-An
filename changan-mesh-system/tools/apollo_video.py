@@ -402,9 +402,11 @@ class AVCDecoder:
         self.previous = None
         self.waiting = True
         self.skipped = 0
+        self.frame_bytes = None
+        self.top = None
 
     def close(self):
-        self.partial = self.previous = None
+        self.top = self.partial = self.previous = None
         self.waiting = True
         if self.proc is not None:
             proc, self.proc = self.proc, None
@@ -430,7 +432,7 @@ class AVCDecoder:
         pending = memoryview(data + b"\0\0\0\1\x09\xf0")
         deadline = time.monotonic() + 0.75
         frame = bytearray()
-        while pending or len(frame) < 640 * 560:
+        while pending or len(frame) < self.frame_bytes:
             r, w, _ = select.select([self.proc.stdout], [self.proc.stdin] if pending else [],
                                      [], max(0, deadline - time.monotonic()))
             if not r and not w:
@@ -438,14 +440,38 @@ class AVCDecoder:
             if w:
                 pending = pending[os.write(self.proc.stdin.fileno(), pending):]
             if r:
-                block = os.read(self.proc.stdout.fileno(), 640 * 560 - len(frame))
+                block = os.read(self.proc.stdout.fileno(), self.frame_bytes - len(frame))
                 if not block:
                     raise OSError("FFmpeg H.264 解码失败")
                 frame.extend(block)
         return bytes(frame)
 
-    def feed(self, seq, timestamp, index, count, part):
+    def feed(self, seq, timestamp, index, count, part, frame_bytes, half):
+        if half is None:
+            return self._feed_unit(seq, timestamp, index, count, part, frame_bytes)
+        # A full snapshot shares a camera sequence and timestamp. Use a
+        # distinct sequence per IDR internally, including at wraparound.
+        key = (seq, timestamp)
+        if half == 0 and index == 0:
+            self.top = None
+        if half == 1 and (not self.top or self.top[0] != key):
+            self.top = None
+            raise ValueError("H.264 缺少同一帧的上半幅")
+        pixels = self._feed_unit((2 * seq + half) & 0xffffffff, timestamp,
+                                 index, count, part, frame_bytes // 2)
+        if pixels is None:
+            return None
+        if half == 0:
+            self.top = (key, pixels)
+            return None
+        top, self.top = self.top, None
+        return top[1] + pixels
+
+    def _feed_unit(self, seq, timestamp, index, count, part, frame_bytes):
         import re
+        if frame_bytes != self.frame_bytes:
+            self.close()
+            self.frame_bytes = frame_bytes
         key = (seq, timestamp, count)
         if index == 0:
             if self.partial is not None:

@@ -7,7 +7,7 @@ VL53L9 / VD55G1 → Apollo (STM32N657) → SPI → ESP32-C6 → USB-Serial/JTAG 
 ```
 
 - **VL53L9** 图片模式通过 I²C 读回深度帧。视频模式默认先尝试 CSI-2，采集或校验失败后回退到 I²C。WATCH 将 54×42 距离数据渲染为 432×336 伪彩图。
-- **VD55G1** 通过 CSI-2 采集 804×704 灰度图片。视频可选择 130×114 单包灰度或 640×560 H.264 硬编码。
+- **VD55G1** 通过 CSI-2 采集 804×704 灰度图片。视频可选择 130×114 单包灰度或 804×704 H.264 硬编码。
 - **C6** 通过 [apollo_link](../changan-mesh-system/firmware/components/apollo_link/) 接收 SPI 数据。WATCH 直接读取 C6 的 USB 串口，无需启动 Mesh 或 UGV Service。独立的 Mesh 图片上传流程见[图片上传文档](../changan-mesh-system/docs/image-upload.md)。
 - **链路状态、已确认事实、实验排除与验证流程**：见
   [`docs/l9-apollo-c6-link-status.md`](docs/l9-apollo-c6-link-status.md)（2026-12-21 合并原根目录
@@ -47,7 +47,7 @@ docs/            # SPI 帧流服务设计、VD55G1 移植研究、L9→Apollo→
 省略模式参数等同于 `--image`。两个传感器都支持 `--image` 和 `--video`，两种模式互斥。默认同时编译 Appli 和 FSBL。
 各模式共用 Debug 目录。`--no-build` 会核对 Appli ELF 中的型号和模式，旧版无标记固件需重新编译。
 
-直接使用 CubeIDE 时，给 Appli 定义 `APOLLO_SENSOR=APOLLO_SENSOR_VL53L9` 或 `APOLLO_SENSOR=APOLLO_SENSOR_VD55G1`。视频模式还需定义 `APOLLO_VIDEO=1`。仅 VD55G1 的 640×560 硬编码模式需要额外定义 `APOLLO_H264=1`。
+直接使用 CubeIDE 时，给 Appli 定义 `APOLLO_SENSOR=APOLLO_SENSOR_VL53L9` 或 `APOLLO_SENSOR=APOLLO_SENSOR_VD55G1`。视频模式还需定义 `APOLLO_VIDEO=1`。仅 VD55G1 的 804×704 硬编码模式需要额外定义 `APOLLO_H264=1`。
 
 `tools/FLASH-APOLLO.sh` 会先调用 CubeIDE headless build 自动编译 FSBL 与 Appli（无需手动打开
 CubeIDE）。它分别导入 `Appli/`、`FSBL/` 两个子工程并 `cleanBuild Debug`，编译用 ST 官方
@@ -75,7 +75,7 @@ headless build 启动器按 `环境变量 CUBEIDE` → `stm32cubeidec` → 常�
 ./tools/FLASH-APOLLO.sh VL53L9 --video       # L9 伪彩深度视频
 ./tools/FLASH-APOLLO.sh VD55G1 --image       # 全分辨率灰度图
 ./tools/FLASH-APOLLO.sh VD55G1 --video       # 快速预览
-./tools/FLASH-APOLLO.sh VD55G1 --video --h264  # 640×560 VENC 硬编码试验，使用新版 WATCH
+./tools/FLASH-APOLLO.sh VD55G1 --video --h264  # 804×704 VENC 硬编码，使用新版 WATCH
 ./tools/FLASH-APOLLO.sh VL5359 --build-only   # 只编译出 .elf, 不签名不烧录
 ./tools/FLASH-APOLLO.sh VL5359 --sign-only    # 编译 + 签名, 不碰硬件
 ./tools/FLASH-APOLLO.sh VL5359 --no-build     # 跳过编译, 直接用已有 .elf 签名烧录
@@ -100,6 +100,8 @@ FSBL 写 `0x70000000`，Appli 写 `0x70100000`；Appli 擦除不会触碰 NOR �
 
 - **图片**默认在终端监控，加 `--preview` 可打开窗口。收到第一张完整图片后会清理 `tools/images/` 下的旧 PNG，再自动保存新图片。
 - **视频**默认打开预览窗口。点击右下角「保存并关闭」将录像保存到 `tools/videos/`。点击 ×、按 Esc 或 Ctrl+C 会丢弃本次录像，保留历史 MP4。
+
+VD55G1 原生 804×704 模式在一次 [10 分钟实机监测](../changan-mesh-system/docs/image-upload.md#804704-实机监测)中平均接收 9.96 帧/秒，缺失 8 帧。实际帧率随画面复杂度和 USB 负载变化。
 
 窗口需要 Tk，录像需要带 libx264 的 FFmpeg。模式选择、无窗口监控和旧录像绿屏处理见[自动识别与录像](../changan-mesh-system/docs/image-upload.md#自动识别与录像)。
 

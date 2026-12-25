@@ -219,20 +219,43 @@ class ApolloModes(unittest.TestCase):
                 self.assertEqual((int(width), int(height)), video_dims)
                 self.assertGreaterEqual(int(count), 2)
 
-    def test_h264_binary_join_loss_and_recording(self):
+    def test_legacy_h264_binary_join_loss_and_recording(self):
+        for marker, size in ((b"AVC2", "640x560"), (b"AVC3", "736x640")):
+            with self.subTest(size=size):
+                self.check_h264(marker, size)
+
+    def test_native_h264(self):
+        self.check_h264(b"AV4T", "804x704")
+
+    def check_h264(self, marker, size):
         import pty
         import termios
 
-        # IDR every five frames. Split the encoder output at AUD boundaries,
-        # then remove the AUD like VENC's bare Annex B access units.
+        # Native half-frames are independent IDRs. Legacy streams use a
+        # five-frame GOP here to exercise recovery after a lost keyframe.
+        native = marker == b"AV4T"
+        source = "804x352" if native else size
+        interval = 1 if native else 5
         stream = subprocess.check_output([
-            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x560:rate=20",
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size={source}:rate=20",
             "-frames:v", "20", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12",
-            "-tune", "zerolatency", "-x264-params", "aud=1:keyint=5:scenecut=0",
+            "-tune", "zerolatency", "-x264-params", f"aud=1:keyint={interval}:scenecut=0",
             "-f", "h264", "-"])
         units = [part[1:] for part in stream.split(b"\0\0\0\1\x09")[1:]]
         self.assertEqual(len(units), 20)
         self.assertGreater(len(units[10]), 14892)
+        if marker == b"AVC3":
+            # Exercise all six packets with a valid Annex B filler NAL.
+            padding = 80 * 1024 - len(units[5]) - 6
+            self.assertGreater(padding, 0)
+            units[5] += b"\0\0\0\1\x0c" + b"\xff" * padding + b"\x80"
+
+        if native:
+            # Seven packets for one half. Omit one bottom fragment and
+            # one complete top to verify recovery without mixing frames.
+            padding = 96 * 1024 - len(units[4]) - 6
+            self.assertGreater(padding, 0)
+            units[4] += b"\0\0\0\1\x0c" + b"\xff" * padding + b"\x80"
 
         with tempfile.TemporaryDirectory() as tmp:
             tools = Path(tmp) / "mesh/tools"
@@ -251,15 +274,19 @@ class ApolloModes(unittest.TestCase):
                         break
                     time.sleep(.01)
                 self.assertEqual(termios.tcgetattr(slave)[3], 0)
-                for seq, unit in enumerate(units):
-                    if seq == 0:
+                for number, unit in enumerate(units):
+                    seq = number // 2 if native else number
+                    tag = b"AV4B" if native and number % 2 else marker
+                    if native and number == 12:
+                        continue
+                    if not native and seq == 0:
                         continue  # join between keyframes
                     count = (len(unit) + 14891) // 14892
                     for index in range(count):
-                        if seq == 10 and index == 1:
+                        if number == (9 if native else 10) and index == 1:
                             continue  # drop one fragment of the next keyframe
                         chunk = unit[index*14892:(index+1)*14892]
-                        trailer = struct.pack("<HBB4s", len(chunk), index, count, b"AVC2")
+                        trailer = struct.pack("<HBB4s", len(chunk), index, count, tag)
                         data = packet(4, seq, chunk.ljust(14892, b"\0") + trailer)
                         for pos in range(0, len(data), 512):
                             part = data[pos:pos+512].replace(b"\x1b", b"\x1b;").replace(b"\n", b"\x1b*")
@@ -270,13 +297,13 @@ class ApolloModes(unittest.TestCase):
                 _, err = proc.communicate(timeout=12)
                 log = err.decode()
                 self.assertEqual(proc.returncode, 0, log)
-                self.assertIn("已收 10 帧", log)
-                self.assertIn("跳号 5", log)
+                self.assertIn("已收 8 帧" if native else "已收 10 帧", log)
+                self.assertIn("跳号 2" if native else "跳号 5", log)
                 self.assertIn("H.264", log)
                 self.assertIn("录像队列丢帧 0", log)
             video, = (Path(tmp) / "apollo-camera/tools/videos").glob("*.mp4")
             probe = subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
                                              "stream=width,height,pix_fmt", "-of", "csv=p=0", str(video)])
-            self.assertEqual(probe.strip(), b"640,560,yuv420p")
+            self.assertEqual(probe.strip(), size.replace("x", ",").encode() + b",yuv420p")
             subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", str(video),
                             "-f", "null", "-"], check=True)

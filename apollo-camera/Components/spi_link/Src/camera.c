@@ -16,7 +16,7 @@
 #if APOLLO_VIDEO
 #if APOLLO_H264
 #include "apollo_h264.h"
-__asm__(".ident \"ApolloAVC=640x560\"");
+__asm__(".ident \"ApolloAVC=804x704\"");
 __asm__(".ident \"ApolloVideo=H264\"");
 #else
 #include "y8_preview.h"
@@ -37,6 +37,10 @@ __asm__(".ident \"ApolloVideo=Y8\"");
 _Static_assert(4U + WIDTH * TILE_ROWS <= DPT_PAYLOAD_SIZE, "tile too large");
 _Static_assert(STRIDE == ((WIDTH + 31U) & ~31U), "Pipe1 pitch mismatch");
 
+#if APOLLO_H264
+_Static_assert(AVC_WIDTH == WIDTH && 2 * AVC_HALF == HEIGHT && AVC_PITCH == STRIDE,
+               "VENC strips must cover the complete snapshot");
+#endif
 static uint8_t image[HEIGHT][STRIDE] __attribute__((aligned(32)));
 static uint8_t payload[DPT_PAYLOAD_SIZE];
 static uint8_t wire[DPT_WIRE_SIZE] __attribute__((aligned(32)));
@@ -87,7 +91,7 @@ static void report_error(uint8_t stage, int32_t code)
 #if APOLLO_H264
 /* Keep format 4 for existing C6 bridges. A trailer identifies each piece of
  * the Annex B access unit, including SPS/PPS on every IDR. */
-static int send_avc(const uint8_t *data, unsigned length, uint32_t *last_send)
+static int send_avc(const uint8_t *data, unsigned length, unsigned half, uint32_t *last_send, int have_sent)
 {
     const unsigned chunk = DPT_PAYLOAD_SIZE - 8U;
     const unsigned count = (length + chunk - 1U) / chunk;
@@ -101,8 +105,8 @@ static int send_avc(const uint8_t *data, unsigned length, uint32_t *last_send)
         payload[chunk + 1] = (uint8_t)(n >> 8);
         payload[chunk + 2] = i;
         payload[chunk + 3] = count;
-        memcpy(payload + chunk + 4, "AVC2", 4);
-        if (i) {
+        memcpy(payload + chunk + 4, half ? "AV4B" : "AV4T", 4);
+        if (i || have_sent) {
             const uint32_t period = (CAMERA_TILE_PERIOD_MS * osKernelGetTickFreq() + 999U) / 1000U;
             uint32_t elapsed = osKernelGetTickCount() - *last_send;
             if (elapsed < period) osDelay(period - elapsed);
@@ -197,9 +201,6 @@ void camera_task(void *argument)
 #if APOLLO_VIDEO
         uint32_t last_send = 0;
         int have_sent = 0;
-#if APOLLO_H264
-        apollo_h264_request_idr();
-#endif
 #endif
         for (;;) {
 #if APOLLO_VIDEO
@@ -234,26 +235,27 @@ void camera_task(void *argument)
 #if APOLLO_VIDEO
 #if APOLLO_H264
             const uint8_t *access_unit;
+            /* The two IDRs share one output buffer. Send the top before
+             * encoding the bottom, and rearm DMA only after both reads. */
             int bytes = apollo_h264_encode(image, &access_unit);
-            if (bytes <= 0) {
-                report_error(10, bytes);
-                break;
-            }
+            if (bytes <= 0) { report_error(10, bytes); break; }
+            rc = send_avc(access_unit, (unsigned)bytes, 0, &last_send, have_sent);
+            if (rc) { report_error(6, rc); break; }
+            bytes = apollo_h264_encode(image + AVC_HALF, &access_unit);
+            if (bytes <= 0) { report_error(10, bytes); break; }
 #else
             y8_preview(payload, image);
-#endif
             const uint32_t period = (PREVIEW_PERIOD_MS * osKernelGetTickFreq() + 999U) / 1000U;
             const uint32_t elapsed = osKernelGetTickCount() - last_send;
             if (have_sent && elapsed < period) osDelay(period - elapsed);
-            /* Arm the next snapshot while sending the completed preview.
-             * In-place NV12 conversion already flushed the snapshot buffer. */
-            int arm_rc = vd55g1_stm32_pipe_start(&image[0][0], STRIDE, WIDTH, HEIGHT);
             last_send = osKernelGetTickCount();
+#endif
+            /* Snapshot memory is now free for DMA during the final send. */
+            int arm_rc = vd55g1_stm32_pipe_start(&image[0][0], STRIDE, WIDTH, HEIGHT);
             have_sent = 1;
 #endif
 #if APOLLO_H264
-            rc = send_avc(access_unit, (unsigned)bytes, &last_send);
-            if (rc) apollo_h264_request_idr();
+            rc = send_avc(access_unit, (unsigned)bytes, 1, &last_send, 1);
 #else
             rc = send_image();
 #endif

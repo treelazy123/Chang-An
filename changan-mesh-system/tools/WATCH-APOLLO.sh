@@ -152,6 +152,7 @@ class LinkMonitor:
         self.buf = b""
         self.binary = bytearray()
         self.avc = apollo_video.AVCDecoder()
+        self.video_size = None
         self.binary_errors = 0
         self.packet_errors = 0
         self.video_gaps = 0
@@ -525,7 +526,9 @@ class LinkMonitor:
             if 1 < delta < 0x80000000:
                 self.video_gaps += delta - 1
         self.last_key = key
-        if (sensor, mode) != (self.sensor, self.mode):
+        size = (info["raw"]["width"], info["raw"]["height"]) if mode == "video" else None
+        if (sensor, mode, size) != (self.sensor, self.mode, self.video_size):
+            self.video_size = size
             if self.mode == "image" and mode == "video":
                 self.recorder.start = time.monotonic()
             if self.mode == "video":
@@ -761,14 +764,21 @@ def decode_latest(data):
         return info
     if fmt == Y8_FORMAT:
         payload = frame["payload"]
-        if payload.endswith(b"AVC2"):
+        profile = {
+            b"AVC2": (640, 560, 4, None),
+            b"AVC3": (736, 640, 6, None),
+            b"AV4T": (804, 704, 7, 0),
+            b"AV4B": (804, 704, 7, 1),
+        }.get(bytes(payload[-4:]))
+        if profile:
+            width, height, max_parts, half = profile
             chunk = len(payload) - 8
             n, index, count = struct.unpack_from("<HBB", payload, chunk)
-            if not (0 <= index < count <= 4 and 0 < n <= chunk and
+            if not (0 <= index < count <= max_parts and 0 < n <= chunk and
                     (index == count - 1 or n == chunk) and not any(payload[n:chunk])):
                 return {"error": "H.264 分片头错误"}
-            info["raw"] = {"width": 640, "height": 560}
-            info["avc"] = (index, count, payload[:n])
+            info["raw"] = {"width": width, "height": height}
+            info["avc"] = (index, count, payload[:n], width * height, half)
             return info
         w, h = (130, 114) if frame["payload"].endswith(b"Y8P2") else (Y8_WIDTH, Y8_HEIGHT)
         info["raw"] = {"width": w, "height": h}
